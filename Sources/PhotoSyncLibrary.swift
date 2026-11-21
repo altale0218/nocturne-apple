@@ -405,6 +405,27 @@ final class PhotoSyncLibrary {
         let state: ReceiptState
     }
 
+    struct ImportedLiveHistory {
+        var identifiers = Set<String>()
+        var byteIdentities = Set<[String]>()
+    }
+
+    func previouslyImportedLivePhotos(lease: Int) throws -> ImportedLiveHistory {
+        var result = ImportedLiveHistory()
+        let decoder = JSONDecoder()
+        for name in try storage.albumSyncRecordNames(lease: lease) {
+            try Task.checkCancellation()
+            if let data = try? storage.albumSyncRecord(name, lease: lease),
+               let entry = try? decoder.decode(ImportReceipt.self, from: data), entry.item.live,
+               (try? entry.item.validate()) != nil {
+                result.identifiers.insert(entry.identifier)
+                result.byteIdentities.insert(entry.item.byteIdentity)
+            }
+        }
+        try storage.validateResourceLease193(lease)
+        return result
+    }
+
     private func receiptKey(peer: String, remoteID: String) throws -> String {
         guard AppleSyncTransport.isHex(peer, length: 32), AppleSyncTransport.isHex(remoteID, length: 32)
               else { throw MediaError193.malformed }

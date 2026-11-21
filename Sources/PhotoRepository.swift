@@ -127,10 +127,14 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
         options.version = .current
         return options
     }
+    private static func thumbnailIdentifier(_ asset: MediaAsset193) -> String {
+        asset.localIdentifier + "/" + String(asset.modificationDate?.timeIntervalSince1970 ?? 0)
+    }
+
     @discardableResult func thumbnail(_ asset: MediaAsset193, pixels: Int = 480, completion: @escaping (UIImage?) -> Void) -> PHImageRequestID {
         // Callers and callbacks are confined to main; disk crypto and JPEG work are not.
         dispatchPrecondition(condition: .onQueue(.main))
-        let identifier = asset.localIdentifier + "/" + String(asset.modificationDate?.timeIntervalSince1970 ?? 0), key = (identifier + "/" + String(pixels)) as NSString
+        let identifier = Self.thumbnailIdentifier(asset), key = (identifier + "/" + String(pixels)) as NSString
         if let image = memory.object(forKey: key) { completion(image); return PHInvalidImageRequestID }
         if inFlight[key] != nil { inFlight[key]?.append(completion); return PHInvalidImageRequestID }
         inFlight[key] = [completion]
@@ -341,9 +345,44 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
         } catch { completion(.failure(error)) }
     }
     func prepareThumbnails() {
-        let token = epoch, list = assets, started = ProcessInfo.processInfo.systemUptime
+        let token = epoch, snapshot = assets
+        let retry = storage.state.thumbnailRetryAfter ?? [:]
+        let directory = storage.root.appendingPathComponent("Cache", isDirectory: true)
+        guard !snapshot.isEmpty else { progress?(1, ""); return }
+        disk.async { [weak self] in
+            let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
+            let names = Set(files.compactMap { url -> String? in
+                guard url.pathExtension == "nct",
+                      (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                      else { return nil }
+                return url.lastPathComponent
+            })
+            let now = Date()
+            var pending: [(asset: MediaAsset193, name: String)] = []
+            var ready = 0, deferred = 0
+            for asset in snapshot {
+                let name = SecureStorage.thumbnailCacheName(identifier: Self.thumbnailIdentifier(asset), pixels: 480)
+                if names.contains(name) { ready += 1 }
+                else if let later = retry[name], later > now { deferred += 1 }
+                else { pending.append((asset, name)) }
+            }
+            let scan = (pending: pending, ready: ready, deferred: deferred)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.epoch == token else { return }
+                self.prepareMissingThumbnails(scan.pending, ready: scan.ready, deferred: scan.deferred, token: token)
+            }
+        }
+    }
+
+    private func prepareMissingThumbnails(_ list: [(asset: MediaAsset193, name: String)],
+                                          ready: Int, deferred: Int, token: Int) {
+        let started = ProcessInfo.processInfo.systemUptime
         preparationFailed = 0
         guard !list.isEmpty else { progress?(1, ""); return }
+        let covered = ready + deferred
+        let libraryCount = covered + list.count
+        progress?(Double(covered) / Double(libraryCount), "已缓存 \(ready) 项 · 本次准备 \(list.count) 项")
+        var unavailable = Set<String>()
         #if !NOCTURNE_LEGACY
         if #available(iOS 16.2, *), !storage.envelope.privateMode, list.count >= 40, NocturneTaskActivity.shipped {
             let activity = (cacheActivity as? NocturneTaskActivity) ?? NocturneTaskActivity(.cache)
@@ -356,27 +395,30 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
             let megapixels = Double(asset.pixelWidth) * Double(asset.pixelHeight) / 1_000_000
             return (asset.mediaType == .video ? 4 : 1) + sqrt(max(0, megapixels)) * 0.3
         }
-        let totalWeight = list.reduce(0.0) { $0 + weight($1) }
+        let totalWeight = list.reduce(0.0) { $0 + weight($1.asset) }
         // Bounded preparation: 2 requests, never one decoder per asset in a large library.
         func lane() {
             guard token == epoch, next < list.count else { return }
-            let item = list[next]; next += 1
+            let entry = list[next]; next += 1
+            let item = entry.asset
             var completed = false
             thumbnail(item) { [weak self] image in
                 guard let self = self, token == self.epoch, !completed else { return }
-                completed = true; done += 1; completedWeight += weight(item); if image == nil { self.preparationFailed += 1 }
+                completed = true; done += 1; completedWeight += weight(item)
+                if image == nil { self.preparationFailed += 1; unavailable.insert(entry.name) }
                 let now = ProcessInfo.processInfo.systemUptime
                 if done < list.count && (done == 1 || now - lastProgress >= 0.20) {
                     lastProgress = now
                     let elapsed = max(0.1, now - started)
                     let remaining = elapsed / max(0.1, completedWeight) * max(0, totalWeight - completedWeight)
+                    let progress = Double(covered + done) / Double(libraryCount)
                     #if !NOCTURNE_LEGACY
                     if #available(iOS 16.2, *) {
                         (self.cacheActivity as? NocturneTaskActivity)?.update(phase: "准备中",
-                            percent: Int(completedWeight / max(1, totalWeight) * 100), itemsDone: done, itemsTotal: list.count)
+                            percent: Int(progress * 100), itemsDone: ready + done - self.preparationFailed, itemsTotal: libraryCount)
                     }
                     #endif
-                    self.progress?(completedWeight / max(1, totalWeight), Strings.text("准备缩略图", "Preparing thumbnails", "サムネイルを準備中", "準備縮圖") + " · \(Int(ceil(remaining))) s")
+                    self.progress?(progress, Strings.text("准备缩略图", "Preparing thumbnails", "サムネイルを準備中", "準備縮圖") + " · \(Int(ceil(remaining))) s")
                 }
                 if done == list.count {
                     #if !NOCTURNE_LEGACY
@@ -385,6 +427,12 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
                         self.cacheActivity = nil
                     }
                     #endif
+                    let now = Date(), retryAt = now.addingTimeInterval(6 * 60 * 60)
+                    self.storage.update { state in
+                        var retry = (state.thumbnailRetryAfter ?? [:]).filter { $0.value > now }
+                        for key in unavailable { retry[key] = retryAt }
+                        state.thumbnailRetryAfter = retry.isEmpty ? nil : retry
+                    }
                     try? self.storage.save()
                     let title = Strings.text("缩略图准备完成", "Thumbnails ready", "サムネイル準備完了", "縮圖準備完成")
                     let details = self.preparationFailed == 0 ? title : title + " · \(self.preparationFailed) " + Strings.text("项不可用（可能为云端原片或权限受限）", "unavailable (possibly cloud-only or restricted)", "項目利用不可（クラウドまたは権限制限の可能性）", "項目無法取得（可能僅存在雲端或權限受限）")

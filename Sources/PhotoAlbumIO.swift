@@ -77,6 +77,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
         let manifest: MobileAlbumManifest
         let original: PhotoSyncLibrary.Item?
         var reclaimed = false
+        var needsHistoryReview = false
     }
     private let library: PhotoSyncLibrary
     private let storage: SecureStorage
@@ -90,7 +91,8 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
     private(set) var confirmed = Set<String>()
     private(set) var unavailable: Int
     var count: Int { outgoing.count }
-    var reclaimedCount: Int { rows.count - outgoing.count }
+    var reclaimedCount: Int { rows.lazy.filter(\.reclaimed).count }
+    var historyReviewCount: Int { rows.count - outgoing.count - reclaimedCount }
     var originalBytes: Int64? { outgoing.reduce(0) { $0 + $1.manifest.byteCount } }
 
     private init(storage: SecureStorage, library: PhotoSyncLibrary, lease: Int, allowICloud: Bool, rows: [Row], unavailable: Int) {
@@ -99,7 +101,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
         self.lease = lease
         self.allowICloud = allowICloud
         self.rows = rows
-        let available = rows.filter { !$0.reclaimed }
+        let available = rows.filter { !$0.reclaimed && !$0.needsHistoryReview }
         self.outgoing = available
         self.byID = Dictionary(available.map { ($0.manifest.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.unavailable = unavailable + rows.count - available.count
@@ -114,6 +116,8 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
         var identifiers = Set<String>()
         let assets = selected.visible.filter { identifiers.insert($0.localIdentifier).inserted }
         let previous = Dictionary((prior?.rows ?? []).map { ($0.asset.localIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        let needsImportHistory = assets.contains { $0.mediaSubtypes.contains(.photoLive) && previous[$0.localIdentifier] == nil }
+        let historyIndex = needsImportHistory ? try library.previouslyImportedLivePhotos(lease: lease) : .init()
         var ordered = [Row?](repeating: nil, count: assets.count)
         try await withThrowingTaskGroup(of: (Int, Row?).self) { workers in
             @Sendable func inspect(_ offset: Int) async throws -> (Int, Row?) {
@@ -127,18 +131,24 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
                         let manifest = try MobileAlbumManifest(id: id, layout: original.layout, captureMillis: original.captureMillis,
                             location: original.location, favorite: original.favorite, resources: original.resources,
                             embeddedMotion: original.embeddedMotion)
-                        return (offset, Row(asset: asset, manifest: manifest, original: row.original, reclaimed: row.reclaimed))
+                        return (offset, Row(asset: asset, manifest: manifest, original: row.original, reclaimed: row.reclaimed, needsHistoryReview: row.needsHistoryReview))
                     }
                     if let related = try archive.original(for: asset) {
                         let archived = try MobileAlbumManifest(id: id, layout: .motion, captureMillis: related.captureMillis,
                             location: related.location, favorite: related.favorite, resources: related.resources,
                             embeddedMotion: related.embeddedMotion)
                         let reclaimed = try archive.released(archived.resources[0])
-                        if !reclaimed { try archive.verify(archived.resources[0]) }
-                        return (offset, Row(asset: asset, manifest: archived, original: nil, reclaimed: reclaimed))
+                        if reclaimed || (try? archive.verify(archived.resources[0])) != nil {
+                            return (offset, Row(asset: asset, manifest: archived, original: nil, reclaimed: reclaimed))
+                        }
                     }
                     let original = try await library.read(asset, lease: lease, allowICloud: allowICloud)
-                    return (offset, Row(asset: asset, manifest: try MobileAlbumManifest(id: id, item: original), original: original))
+                    let linked = original.live ? try archive.hasNativeLink(for: asset) : false
+                    let history = historyIndex.identifiers.contains(asset.localIdentifier)
+                        || (original.live && historyIndex.byteIdentities.contains(original.byteIdentity))
+                        || previous[asset.localIdentifier]?.needsHistoryReview == true
+                    return (offset, Row(asset: asset, manifest: try MobileAlbumManifest(id: id, item: original),
+                                        original: original, needsHistoryReview: linked || history))
                 } catch {
                     try Task.checkCancellation()
                     try storage.validateResourceLease193(lease)
@@ -351,7 +361,7 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
         index = MobileAlbumManifest.ExactIndex()
         originalAssets.removeAll(keepingCapacity: true)
         verifiedOriginals.removeAll(keepingCapacity: true)
-        localUnverified = known.unavailable - known.reclaimedCount
+        localUnverified = known.unavailable - known.reclaimedCount - known.historyReviewCount
         for row in known.rows {
             index.add(row.manifest, localID: row.asset.localIdentifier, metadata: try metadataKey(row.manifest))
             originalAssets[row.asset.localIdentifier] = row.asset
@@ -372,11 +382,7 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
             if index.containsOriginal(item) {
                 duplicate += 1
             } else if let receipt = try library.receipt(peer: peer, remoteID: item.id, lease: lease) {
-                if receipt.state != .confirmedDeleted,
-                   item.layout != .motion,
-                   let actual = verifiedOriginals[receipt.identifier]?.item,
-                   let verified = try? MobileAlbumManifest(id: item.id, item: actual),
-                   verified.key == item.key {
+                if try matchesReceipt(item, receipt: receipt) {
                     duplicate += 1
                 } else {
                     deferred += 1
@@ -389,6 +395,15 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
             }
         }
         return .init(pending: pending, duplicates: duplicate, deferred: deferred)
+    }
+
+    private func matchesReceipt(_ manifest: MobileAlbumManifest, receipt: PhotoSyncLibrary.ImportReceipt) throws -> Bool {
+        guard receipt.state != .confirmedDeleted, let actual = verifiedOriginals[receipt.identifier]?.item else { return false }
+        if manifest.layout == .motion {
+            guard actual.live, actual.byteIdentity == receipt.item.byteIdentity else { return false }
+            return try archive.relation(peer: peer, peerItem: manifest.id)?.transferKey == manifest.transferKey
+        }
+        return try MobileAlbumManifest(id: manifest.id, item: actual).key == manifest.key
     }
 
     func plan(_ page: MobileAlbumManifest.Page) async throws -> [String] {
@@ -414,12 +429,10 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
                         guard let original = try archive.relation(peer: peer, peerItem: manifest.id),
                               original.key == manifest.key, original.embeddedMotion == manifest.embeddedMotion
                               else { throw MediaError193.changed }
-                        if try archive.released(manifest.resources[0]) {
+                        if !(try matchesReceipt(manifest, receipt: receipt)) {
                             guard let current = try library.select([receipt.identifier], lease: lease).visible.first,
                                   try archive.original(for: current)?.transferKey == manifest.transferKey
                                   else { throw MediaError193.changed }
-                        } else {
-                            try archive.verify(manifest.resources[0])
                         }
                         native = receipt.item
                     } else {

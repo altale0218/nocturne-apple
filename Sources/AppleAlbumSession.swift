@@ -377,7 +377,8 @@ private struct AppleAlbumSession {
                                             inventory: inventory, itemProgress: Self.itemProgress(done, total), direction: .sending))
                 }
                 details.append("Android 确认已存在或成功保存 \(source.confirmed.count) 项；待处理 \(source.count + source.unavailable - source.confirmed.count) 项。")
-                let unreadable = source.unavailable - source.reclaimedCount
+                let unreadable = source.unavailable - source.reclaimedCount - source.historyReviewCount
+                if source.historyReviewCount > 0 { details.append("有 \(source.historyReviewCount) 项已导入的实况存在待核验的对应记录，已暂停回传。") }
                 if unreadable > 0 { details.append("本机有 \(unreadable) 项原件暂不可读，未发送。") }
                 if source.reclaimedCount > 0 { details.append("有 \(source.reclaimedCount) 项实况仅保留 iOS 版本，未回传 Android 原件。") }
             }
@@ -886,7 +887,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
 
     @objc private func showConnectionHelp() {
         let dialog = UIAlertController(title: "连接帮助与诊断",
-            message: "两台设备需连接同一局域网。在 Android 打开「同步设备」，并允许该 iPhone 同步普通图库。\n\n首次连接时在 iPhone 选择 Android，输入 Android 显示的六位码。已配对后使用「连接设备」，无需再次输入代码。\n\n找不到设备时，可使用 Android 页面显示的局域网 IP，并检查 iOS 设置中的「本地网络」权限。", preferredStyle: .alert)
+            message: "本页支持 iPhone 或 iPad 与 Android 同步。两台 Apple 设备之间的直接发现和同步尚未接入。\n\n两台设备需连接同一局域网。在 Android 打开「同步设备」，并允许该 iPhone 同步普通图库。\n\n首次连接时在 iPhone 选择 Android，输入 Android 显示的六位码。已配对后使用「连接设备」，无需再次输入代码。\n\n找不到设备时，可使用 Android 页面显示的局域网 IP，并检查 iOS 设置中的「本地网络」权限。", preferredStyle: .alert)
         dialog.addAction(UIAlertAction(title: "打开系统设置", style: .default) { _ in
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         })

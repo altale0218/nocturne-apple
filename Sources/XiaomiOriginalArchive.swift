@@ -59,13 +59,20 @@ final class XiaomiOriginalArchive {
         try storage.writeAlbumSyncRecord(JSONEncoder().encode(link), name: record("native", asset.localIdentifier), lease: lease)
     }
 
-    func original(for asset: PHAsset) throws -> MobileAlbumManifest? {
+    func hasNativeLink(for asset: PHAsset) throws -> Bool { try nativeLink(for: asset) != nil }
+
+    private func nativeLink(for asset: PHAsset) throws -> NativeLink? {
         let key = record("native", asset.localIdentifier)
         guard let bytes = try storage.albumSyncRecord(key, lease: lease) else { return nil }
         let link = try JSONDecoder().decode(NativeLink.self, from: bytes)
-        guard link.nativeIdentifier == asset.localIdentifier, link.modified == asset.modificationDate,
-              asset.mediaSubtypes.contains(.photoLive) else { return nil }
+        guard link.nativeIdentifier == asset.localIdentifier else { throw MediaError193.verification }
         try link.original.validate()
+        return link
+    }
+
+    func original(for asset: PHAsset) throws -> MobileAlbumManifest? {
+        guard asset.mediaSubtypes.contains(.photoLive), let link = try nativeLink(for: asset),
+              link.modified == asset.modificationDate else { return nil }
         return link.original
     }
 

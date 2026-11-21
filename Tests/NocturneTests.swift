@@ -45,6 +45,30 @@ final class NocturneTests: XCTestCase {
         XCTAssertNil(AppleAlbumTransferMetrics(done: 0, total: 0, rate: 0, inventory: nil))
     }
 
+    func testImportedLiveReceiptSurvivesMissingArchiveLink() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = try SecureStorage(root: directory)
+        try storage.unlock()
+        let lease = try storage.resourceLease193()
+        let parts = [
+            PhotoSyncLibrary.Resource(role: 1, filename: "still.jpg", uti: "public.jpeg",
+                                      bytes: 9, sha256: String(repeating: "a", count: 64)),
+            PhotoSyncLibrary.Resource(role: 9, filename: "motion.mov", uti: "com.apple.quicktime-movie",
+                                      bytes: 11, sha256: String(repeating: "b", count: 64))
+        ]
+        let live = PhotoSyncLibrary.Item(kind: PHAssetMediaType.image.rawValue, live: true, creation: nil,
+                                         location: nil, favorite: false, resources: parts)
+        let receipt = PhotoSyncLibrary.ImportReceipt(identifier: "previously-imported-live", item: live,
+                                                      albumID: nil, state: .verified)
+        try storage.writeAlbumSyncRecord(JSONEncoder().encode(receipt), name: String(repeating: "1", count: 64), lease: lease)
+        try storage.writeAlbumSyncRecord(Data([3]), name: String(repeating: "2", count: 64), lease: lease)
+        let history = try PhotoSyncLibrary(storage: storage).previouslyImportedLivePhotos(lease: lease)
+        XCTAssertEqual(history.identifiers, [receipt.identifier])
+        XCTAssertEqual(history.byteIdentities, [live.byteIdentity])
+        XCTAssertFalse(history.byteIdentities.contains([parts[0].byteIdentity]))
+    }
+
     func testXiaomiArchivePreservesAllBytesAndRejectsTampering() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }

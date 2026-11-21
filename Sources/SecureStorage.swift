@@ -187,10 +187,14 @@ final class SecureStorage {
         try encrypted.write(to: url, options: [.atomic, .completeFileProtection])
     }
     func save() throws { gate.lock(); defer { gate.unlock() }; try write(JSONEncoder().encode(stateValue), to: root.appendingPathComponent("library.ncv")); try writeHeader(envelope) }
+    static func thumbnailCacheName(identifier: String, pixels: Int) -> String {
+        AuthenticatedCipher.digest(Data((identifier + "/" + String(pixels)).utf8)).map { String(format: "%02x", $0) }.joined() + ".nct"
+    }
+
     func thumbnailURL(for identifier: String, pixels: Int, owner: String? = nil) throws -> URL { gate.lock(); defer { gate.unlock() };
         let directory = root.appendingPathComponent("Cache", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let name = AuthenticatedCipher.digest(Data((identifier + "/" + String(pixels)).utf8)).map { String(format: "%02x", $0) }.joined() + ".nct"
+        let name = Self.thumbnailCacheName(identifier: identifier, pixels: pixels)
         stateValue.cacheGenerations[name] = Release.version
         if let owner = owner { if stateValue.cacheOwners123 == nil { stateValue.cacheOwners123 = [:] }; stateValue.cacheOwners123?[name] = owner }
         return directory.appendingPathComponent(name)
@@ -382,6 +386,20 @@ final class SecureStorage {
                                                     attributes: [.protectionKey: FileProtectionType.complete])
         }
         return directory.appendingPathComponent(name + ".ncs")
+    }
+
+    func albumSyncRecordNames(lease: Int) throws -> [String] {
+        try validateResourceLease193(lease)
+        let directory = try albumSyncRecordURL(String(repeating: "0", count: 64), create: false).deletingLastPathComponent()
+        let files = FileManager.default
+        guard files.fileExists(atPath: directory.path) else { return [] }
+        return try files.contentsOfDirectory(atPath: directory.path).compactMap { name in
+            guard name.count == 68, name.hasSuffix(".ncs") else { return nil }
+            let digest = String(name.dropLast(4))
+            guard digest.utf8.count == 64,
+                  digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+            return digest
+        }
     }
 
     func albumSyncRecord(_ name: String, lease: Int) throws -> Data? {
