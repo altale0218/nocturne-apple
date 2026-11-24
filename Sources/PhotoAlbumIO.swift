@@ -84,7 +84,9 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
     private let lease: Int
     private let allowICloud: Bool
     fileprivate let rows: [Row]
-    private let outgoing: [Row]
+    private let eligible: [Row]
+    private var outgoing: [Row]
+    private var blocked = Set<String>()
     private let byID: [String: Row]
     private var cursor = 0
     private var export: (id: String, zone: PhotoAlbumStaging, urls: [URL])?
@@ -94,6 +96,44 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
 
     func previewLocalIdentifier(_ id: String) -> String? { byID[id]?.asset.localIdentifier }
 
+    func applyDeletionFilter(_ markers: Set<String>) {
+        guard markers != blocked else { return }
+        blocked = markers
+        outgoing = eligible.filter { !markers.contains($0.manifest.deletionFingerprint) }
+        rewindForReconnect()
+    }
+
+    func deletionCandidates(_ markers: Set<String>) -> [MobileAlbumTransfer.PreviewItem] {
+        let matches = rows.filter { markers.contains($0.manifest.deletionFingerprint) }
+        return Dictionary(grouping: matches, by: { $0.manifest.deletionFingerprint }).values.compactMap { group in
+            guard group.count == 1, let row = group.first else { return nil }
+            return .init(manifest: row.manifest, category: .delete, localIdentifier: row.asset.localIdentifier)
+        }.sorted { $0.manifest.id < $1.manifest.id }
+    }
+
+    func deleteReviewed(_ candidates: [MobileAlbumTransfer.PreviewItem]) async throws -> Int {
+        var checked: [PHAsset] = []
+        let byIdentifier = Dictionary(uniqueKeysWithValues: rows.map { ($0.asset.localIdentifier, $0) })
+        for candidate in candidates {
+            try Task.checkCancellation()
+            guard let identifier = candidate.localIdentifier,
+                  let row = byIdentifier[identifier], row.manifest.id == candidate.manifest.id,
+                  let current = try library.select([identifier], lease: lease).visible.first,
+                  NativeAssetRevision.same(row.asset, current) else { continue }
+            let currentManifest: MobileAlbumManifest?
+            if row.manifest.layout == .motion {
+                currentManifest = try XiaomiOriginalArchive(storage: storage, lease: lease).original(for: current)
+            } else if let currentProof = try? await library.read(current, lease: lease, allowICloud: allowICloud) {
+                currentManifest = try MobileAlbumManifest(id: row.manifest.id, item: currentProof)
+            } else {
+                currentManifest = nil
+            }
+            if currentManifest?.deletionFingerprint == candidate.manifest.deletionFingerprint { checked.append(current) }
+        }
+        return try await library.deleteSystemOriginals(checked, lease: lease).count
+    }
+
+
     var historyReviewItems: [MobileAlbumTransfer.PreviewItem] {
         rows.compactMap { row in
             guard row.reclaimed || row.needsHistoryReview else { return nil }
@@ -102,7 +142,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
         }
     }
     var reclaimedCount: Int { rows.lazy.filter(\.reclaimed).count }
-    var historyReviewCount: Int { rows.count - outgoing.count - reclaimedCount }
+    var historyReviewCount: Int { rows.count - eligible.count - reclaimedCount }
     var originalBytes: Int64? { outgoing.reduce(0) { $0 + $1.manifest.byteCount } }
 
     private init(storage: SecureStorage, library: PhotoSyncLibrary, lease: Int, allowICloud: Bool, rows: [Row], unavailable: Int) {
@@ -112,6 +152,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
         self.allowICloud = allowICloud
         self.rows = rows
         let available = rows.filter { !$0.reclaimed && !$0.needsHistoryReview }
+        self.eligible = available
         self.outgoing = available
         self.byID = Dictionary(available.map { ($0.manifest.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.unavailable = unavailable + rows.count - available.count
@@ -248,6 +289,13 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
 
     func acknowledged(_ page: MobileAlbumManifest.Page, items: [String]) async throws {
         try storage.validateResourceLease193(lease)
+        var proofs: [String: Set<String>] = [:]
+        for id in items {
+            if let row = byID[id] {
+                proofs[row.asset.localIdentifier, default: []].insert(row.manifest.deletionFingerprint)
+            }
+        }
+        try storage.recordSharedAlbumChanges(proofs, lease: lease)
         confirmed.formUnion(items)
         export = nil
     }
@@ -711,6 +759,14 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
                 catch MediaError193.verification { deferItem(manifest) }
             }
         }
+        var proofs: [String: Set<String>] = [:]
+        for manifest in page.assets where confirmed.contains(manifest.id) {
+            let receipt = try library.receipt(peer: peer, remoteID: manifest.id, lease: lease)
+            if let identifier = receipt?.identifier ?? index.representative(manifest) {
+                proofs[identifier, default: []].insert(manifest.deletionFingerprint)
+            }
+        }
+        try storage.recordSharedAlbumChanges(proofs, lease: lease)
         knownOriginals.flush()
         return confirmed.sorted()
     }

@@ -426,6 +426,25 @@ final class PhotoSyncLibrary {
         return result
     }
 
+    func priorConfirmedDeletionFingerprints(lease: Int) throws -> Set<String> {
+        let deleted = try storage.confirmedAlbumDeletionIdentifiers(lease: lease)
+        guard !deleted.isEmpty else { return [] }
+        var markers = Set<String>()
+        let decoder = JSONDecoder()
+        for name in try storage.albumSyncRecordNames(lease: lease) {
+            try Task.checkCancellation()
+            guard let data = try? storage.albumSyncRecord(name, lease: lease),
+                  let receipt = try? decoder.decode(ImportReceipt.self, from: data),
+                  receipt.state == .verified || receipt.state == .reusedOriginal || receipt.state == .confirmedDeleted,
+                  deleted.contains(receipt.identifier),
+                  try select([receipt.identifier], lease: lease).visible.isEmpty,
+                  let manifest = try? MobileAlbumManifest(id: String(repeating: "0", count: 32), item: receipt.item)
+                  else { continue }
+            markers.insert(manifest.deletionFingerprint)
+        }
+        return markers
+    }
+
     private func receiptKey(peer: String, remoteID: String) throws -> String {
         guard AppleSyncTransport.isHex(peer, length: 32), AppleSyncTransport.isHex(remoteID, length: 32)
               else { throw MediaError193.malformed }

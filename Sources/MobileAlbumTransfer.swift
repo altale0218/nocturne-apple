@@ -188,13 +188,14 @@ enum MobileAlbumTransfer {
     }
 
     enum PreviewCategory: CaseIterable {
-        case matched, pending, review
+        case matched, pending, review, delete
 
         var title: String {
             switch self {
             case .matched: return "已同步或已存在"
             case .pending: return "尚未同步"
             case .review: return "待核验"
+            case .delete: return "本机待删除"
             }
         }
     }
@@ -204,6 +205,29 @@ enum MobileAlbumTransfer {
         let category: PreviewCategory
         let localIdentifier: String?
         var reason: String? = nil
+    }
+
+    static func sendDeletionMarkers(_ markers: Set<String>, over channel: Channel) async throws {
+        guard markers.count <= maximumCount else { throw MediaError193.tooLarge }
+        let ordered = markers.sorted()
+        for start in stride(from: 0, to: ordered.count, by: 512) {
+            try await channel.sendObject(6, ["op": "album-deletion-page1",
+                                             "hashes": Array(ordered[start..<min(start + 512, ordered.count)])])
+        }
+        try await channel.sendObject(6, ["op": "album-deletion-end1"])
+    }
+
+    static func receiveDeletionMarkers(over channel: Channel) async throws -> Set<String> {
+        var markers = Set<String>()
+        while true {
+            let frame = try await channel.receiveObject(6)
+            if frame["op"] as? String == "album-deletion-end1" { return markers }
+            guard frame["op"] as? String == "album-deletion-page1",
+                  let page = frame["hashes"] as? [String], (1...512).contains(page.count),
+                  page.count <= maximumCount - markers.count,
+                  page.allSatisfy({ AppleSyncTransport.isHex($0, length: 64) && markers.insert($0).inserted })
+                  else { throw MediaError193.malformed }
+        }
     }
 
     struct PreviewSelection {

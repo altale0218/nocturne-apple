@@ -367,6 +367,45 @@ final class SecureStorage {
         catch { stateValue.confirmedAlbumDeletions = old; throw error }
     }
 
+    func confirmedAlbumDeletionIdentifiers(lease: Int) throws -> Set<String> {
+        gate.lock(); defer { gate.unlock() }
+        try validateResourceLease193(lease)
+        return stateValue.confirmedAlbumDeletions ?? []
+    }
+
+    func sharedAlbumDeletionMarkers(lease: Int) throws -> Set<String> {
+        gate.lock(); defer { gate.unlock() }
+        try validateResourceLease193(lease)
+        guard !envelope.privateMode else { throw StorageError.locked }
+        var markers = stateValue.sharedAlbumDeletions ?? []
+        for identifier in stateValue.confirmedAlbumDeletions ?? [] {
+            markers.formUnion(stateValue.sharedAlbumFingerprints?[identifier] ?? [])
+        }
+        return markers
+    }
+
+    func recordSharedAlbumChanges(_ proofs: [String: Set<String>] = [:], deletions: Set<String> = [],
+                                  lease: Int) throws {
+        guard !proofs.isEmpty || !deletions.isEmpty else { return }
+        gate.lock(); defer { gate.unlock() }
+        try validateResourceLease193(lease)
+        guard !envelope.privateMode else { throw StorageError.locked }
+        let oldProofs = stateValue.sharedAlbumFingerprints
+        let oldDeletions = stateValue.sharedAlbumDeletions
+        var known = oldProofs ?? [:]
+        for (identifier, fingerprints) in proofs { known[identifier, default: []].formUnion(fingerprints) }
+        let markers = (oldDeletions ?? []).union(deletions)
+        guard known != (oldProofs ?? [:]) || markers != (oldDeletions ?? []) else { return }
+        stateValue.sharedAlbumFingerprints = known
+        stateValue.sharedAlbumDeletions = markers
+        do { try save() }
+        catch {
+            stateValue.sharedAlbumFingerprints = oldProofs
+            stateValue.sharedAlbumDeletions = oldDeletions
+            throw error
+        }
+    }
+
     func hasConfirmedAlbumDeletion(_ id: String, lease: Int) throws -> Bool {
         gate.lock(); defer { gate.unlock() }
         try validateResourceLease193(lease)

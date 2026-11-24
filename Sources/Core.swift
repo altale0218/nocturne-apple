@@ -93,6 +93,8 @@ struct LibraryState: Codable {
     var browserHistory193: [BrowserEntry193]?
     var browserFavorites193: [BrowserEntry193]?
     var confirmedAlbumDeletions: Set<String>?
+    var sharedAlbumFingerprints: [String: Set<String>]?
+    var sharedAlbumDeletions: Set<String>?
 }
 final class SessionClock {
     private var lastTick: Date?

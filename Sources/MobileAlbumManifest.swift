@@ -46,6 +46,8 @@ struct MobileAlbumManifest: Codable {
 
     var key: String { layout.rawValue + "|" + resources.map(\.byteIdentity).sorted().joined(separator: "|") }
 
+    var deletionFingerprint: String { AppleSyncTransport.hash(key) }
+
     var transferKey: String {
         guard let motion = embeddedMotion else { return key }
         return "\(key)/\(motion.offset)/\(motion.length)/\(motion.presentationUs)"

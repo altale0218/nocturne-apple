@@ -219,6 +219,7 @@ private struct AppleAlbumSession {
         let outgoing: MobileAlbumTransfer.PreviewTotals
         let incoming: MobileAlbumTransfer.PreviewTotals
         let source: PhotoAlbumSource?
+        let deletions: [MobileAlbumTransfer.PreviewItem]
     }
 
     private static func previewReport(_ outgoing: MobileAlbumTransfer.PreviewTotals, _ incoming: MobileAlbumTransfer.PreviewTotals,
@@ -264,6 +265,8 @@ private struct AppleAlbumSession {
             request["resourceReady1"] = true
             request["albumPreview1"] = true
             request["albumIndexProgress1"] = true
+            let canExchangeDeletions = archiveAudit == nil && androidTarget != nil && receiveAllAndroid && album.identifier == PhotoSyncLibrary.Album.all.identifier
+            if canExchangeDeletions { request["albumDeletion1"] = true }
             if let androidTarget = androidTarget { request["upload"] = androidTarget }
             if receiveAllAndroid { request["downloadScope"] = "allOrdinary199" }
             else if let androidSource = androidSource { request["download"] = androidSource }
@@ -309,6 +312,23 @@ private struct AppleAlbumSession {
                     lease: lease, allowICloud: allowICloud, prepared: catalog.source) { done, total in
                     progress(TransferStatus(message: "核对本机相册原件 \(done)/\(total)", itemProgress: Self.itemProgress(done, total), preparation: 2))
                 }
+            }
+            let exchangeDeletions = canExchangeDeletions && (ready["albumDeletion1"] as? Bool == true)
+            var remoteDeletions = Set<String>()
+            var localRemovals: [MobileAlbumTransfer.PreviewItem] = []
+            if exchangeDeletions, let source = catalog.source {
+                stage = "核对相册删除记录"
+                let own = try await MobileAlbumTransfer.withWaiting(channel) {
+                    var known = try storage.sharedAlbumDeletionMarkers(lease: lease)
+                    known.formUnion(try PhotoSyncLibrary(storage: storage).priorConfirmedDeletionFingerprints(lease: lease))
+                    return known
+                }
+                try await MobileAlbumTransfer.sendDeletionMarkers(own, over: channel)
+                remoteDeletions = try await MobileAlbumTransfer.receiveDeletionMarkers(over: channel)
+                let blocked = own.union(remoteDeletions)
+                guard blocked.count <= 100_000 else { throw MediaError193.tooLarge }
+                localRemovals = source.deletionCandidates(remoteDeletions)
+                source.applyDeletionFilter(blocked)
             }
             stage = "双向核对重复原件"
             progress(TransferStatus(message: "正在交换原件指纹、核对已同步与重复内容…"))
@@ -359,7 +379,7 @@ private struct AppleAlbumSession {
             }
             stage = "等待双方确认同步报告"
             let summary = Self.previewReport(outbound, inbound, outgoingRate, incomingRate)
-            let report = PreviewReport(summary: summary, outgoing: outbound, incoming: inbound, source: catalog.source)
+            let report = PreviewReport(summary: summary, outgoing: outbound, incoming: inbound, source: catalog.source, deletions: localRemovals)
             try await channel.sendObject(1, ["op": "album-preview-rate1", "rate": outgoingRate])
             progress(TransferStatus(message: summary, preparation: 4))
             let approved = try await MobileAlbumTransfer.withWaiting(channel) { await approvePreview(report) }
@@ -370,6 +390,24 @@ private struct AppleAlbumSession {
             guard approved, confirmation["approved"] as? Bool == true else { throw AppleSyncTransport.Failure.declined }
             progress(TransferStatus(message: "双方已确认传输", approvedSend: outbound.bytes, approvedReceive: inbound.bytes))
             var details: [String] = []
+            if exchangeDeletions, let source = catalog.source {
+                stage = "处理双方确认的相册删除"
+                try storage.recordSharedAlbumChanges(deletions: remoteDeletions, lease: lease)
+                let deleted = try await MobileAlbumTransfer.withWaiting(channel) {
+                    do { return try await source.deleteReviewed(localRemovals) }
+                    catch {
+                        try Task.checkCancellation()
+                        try storage.validateResourceLease193(lease)
+                        return 0
+                    }
+                }
+                try await channel.sendObject(6, ["op": "album-deletion-done1"])
+                let other = try await channel.receiveObject(6)
+                guard other["op"] as? String == "album-deletion-done1" else { throw MediaError193.malformed }
+                if !localRemovals.isEmpty {
+                    details.append("本机已删除 \(deleted) 项，仍待确认或核验 \(localRemovals.count - deleted) 项。")
+                }
+            }
             if let source = catalog.source {
                 stage = "发送：核对 Android 是否已有原件"
                 progress(TransferStatus(message: "正在发送 \(source.count) 项…"))
@@ -384,6 +422,7 @@ private struct AppleAlbumSession {
                     progress(TransferStatus(message: "Android 已核对 \(done)/\(total) 项",
                                             inventory: inventory, itemProgress: Self.itemProgress(done, total), direction: .sending))
                 }
+
                 details.append("Android 确认已存在或成功保存 \(source.confirmed.count) 项；待处理 \(source.count + source.unavailable - source.confirmed.count) 项。")
                 let unreadable = source.unavailable - source.reclaimedCount - source.historyReviewCount
                 if source.historyReviewCount > 0 { details.append("有 \(source.historyReviewCount) 项已导入的实况存在待核验的对应记录，已暂停回传。") }
@@ -1250,13 +1289,14 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 let source = index == 0 ? report.source : nil
                 let all = totals.details + (source?.historyReviewItems ?? [])
                 let groups = Dictionary(grouping: all, by: \.category)
-                let buttons = MobileAlbumTransfer.PreviewCategory.allCases.map { category -> UIButton in
+                let buttons = MobileAlbumTransfer.PreviewCategory.allCases.filter { $0 != .delete }.map { category -> UIButton in
                     let items = groups[category] ?? []
                     let total: Int
                     switch category {
                     case .matched: total = totals.duplicates
                     case .pending: total = totals.pending
                     case .review: total = totals.deferred
+                    case .delete: total = 0
                     }
                     var config = UIButton.Configuration.tinted()
                     config.title = "\(category.title) · \(total) 项"
@@ -1277,7 +1317,27 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 stack.addArrangedSubview(card)
             }
             if sections.count > 2 { stack.addArrangedSubview(Self.label(sections[2], style: .footnote)) }
-            for (title, icon, accepted) in [("同意传输原件", "arrow.left.arrow.right", true), ("取消", "xmark", false)] {
+            if !report.deletions.isEmpty {
+                let card = UIStackView()
+                var config = UIButton.Configuration.tinted()
+                config.title = "查看本机待删除 · \(report.deletions.count) 项"
+                config.image = UIImage(systemName: "trash")
+                config.imagePadding = 8
+                let button = UIButton(configuration: config)
+                button.addAction(UIAction { [weak navigation] _ in
+                    navigation?.pushViewController(AppleSyncPreviewItemsController(
+                        category: .delete, items: report.deletions, unavailable: 0, source: report.source
+                    ), animated: true)
+                }, for: .touchUpInside)
+                Self.styleCard(card, views: [
+                    Self.label("同步删除", style: .headline),
+                    Self.label("这些原件已在其他设备删除。继续后，系统照片会询问是否删除本机副本。", style: .body),
+                    button
+                ])
+                stack.addArrangedSubview(card)
+            }
+            let approveTitle = report.deletions.isEmpty ? "同意同步" : "同意同步并删除"
+            for (title, icon, accepted) in [(approveTitle, "arrow.left.arrow.right", true), ("取消", "xmark", false)] {
                 var config = accepted ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
                 config.title = title
                 config.image = UIImage(systemName: icon)
