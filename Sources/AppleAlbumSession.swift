@@ -266,7 +266,10 @@ private struct AppleAlbumSession {
             request["albumPreview1"] = true
             request["albumIndexProgress1"] = true
             let canExchangeDeletions = archiveAudit == nil && androidTarget != nil && receiveAllAndroid && album.identifier == PhotoSyncLibrary.Album.all.identifier
-            if canExchangeDeletions { request["albumDeletion1"] = true }
+            if canExchangeDeletions {
+                request["albumDeletion1"] = true
+                request["albumDeletionLegacy1"] = true
+            }
             if let androidTarget = androidTarget { request["upload"] = androidTarget }
             if receiveAllAndroid { request["downloadScope"] = "allOrdinary199" }
             else if let androidSource = androidSource { request["download"] = androidSource }
@@ -325,6 +328,21 @@ private struct AppleAlbumSession {
                 }
                 try await MobileAlbumTransfer.sendDeletionMarkers(own, over: channel)
                 remoteDeletions = try await MobileAlbumTransfer.receiveDeletionMarkers(over: channel)
+                if ready["albumDeletionLegacy1"] as? Bool == true {
+                    let unresolved = try storage.albumDeletionsWithoutFingerprints(lease: lease)
+                    let previousIDs = Set(unresolved.map {
+                        PhotoAlbumSource.wireIdentifier(namespace: "android-peer/" + peer.identity.id, localIdentifier: $0)
+                    })
+                    try await MobileAlbumTransfer.sendDeletionMarkers(previousIDs, over: channel)
+                    let theirIDs = try await MobileAlbumTransfer.receiveDeletionMarkers(over: channel, tokenLength: 32)
+                    let resolved = try await MobileAlbumTransfer.withWaiting(channel) {
+                        try PhotoSyncLibrary(storage: storage).resolvePriorSharedDeletionIDs(theirIDs, peer: peer.identity.id, lease: lease)
+                    }
+                    try await MobileAlbumTransfer.sendDeletionMarkers(resolved, over: channel)
+                    let otherResolved = try await MobileAlbumTransfer.receiveDeletionMarkers(over: channel)
+                    remoteDeletions.formUnion(resolved)
+                    remoteDeletions.formUnion(otherResolved)
+                }
                 let blocked = own.union(remoteDeletions)
                 guard blocked.count <= 100_000 else { throw MediaError193.tooLarge }
                 localRemovals = source.deletionCandidates(remoteDeletions)

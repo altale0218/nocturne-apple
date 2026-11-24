@@ -158,6 +158,10 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
         self.unavailable = unavailable + rows.count - available.count
     }
 
+    static func wireIdentifier(namespace: String, localIdentifier: String) -> String {
+        String(AppleSyncTransport.hash("album-original|\(namespace)|\(localIdentifier)").prefix(32))
+    }
+
     static func prepare(storage: SecureStorage, selected: PhotoSyncLibrary.Selection, namespace: String,
                         allowICloud: Bool, lease: Int, reusing prior: PhotoAlbumSource? = nil,
                         progress: (Int, Int) -> Void) async throws -> PhotoAlbumSource {
@@ -176,7 +180,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
                 try storage.validateResourceLease193(lease)
                 let asset = assets[offset]
                 do {
-                    let id = String(AppleSyncTransport.hash("album-original|\(namespace)|\(asset.localIdentifier)").prefix(32))
+                    let id = wireIdentifier(namespace: namespace, localIdentifier: asset.localIdentifier)
                     if let row = previous[asset.localIdentifier], NativeAssetRevision.same(row.asset, asset) {
                         let original = row.manifest
                         let manifest = try MobileAlbumManifest(id: id, layout: original.layout, captureMillis: original.captureMillis,

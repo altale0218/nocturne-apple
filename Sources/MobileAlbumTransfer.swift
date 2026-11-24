@@ -217,7 +217,7 @@ enum MobileAlbumTransfer {
         try await channel.sendObject(6, ["op": "album-deletion-end1"])
     }
 
-    static func receiveDeletionMarkers(over channel: Channel) async throws -> Set<String> {
+    static func receiveDeletionMarkers(over channel: Channel, tokenLength: Int = 64) async throws -> Set<String> {
         var markers = Set<String>()
         while true {
             let frame = try await channel.receiveObject(6)
@@ -225,7 +225,7 @@ enum MobileAlbumTransfer {
             guard frame["op"] as? String == "album-deletion-page1",
                   let page = frame["hashes"] as? [String], (1...512).contains(page.count),
                   page.count <= maximumCount - markers.count,
-                  page.allSatisfy({ AppleSyncTransport.isHex($0, length: 64) && markers.insert($0).inserted })
+                  page.allSatisfy({ AppleSyncTransport.isHex($0, length: tokenLength) && markers.insert($0).inserted })
                   else { throw MediaError193.malformed }
         }
     }

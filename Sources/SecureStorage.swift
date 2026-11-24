@@ -373,6 +373,13 @@ final class SecureStorage {
         return stateValue.confirmedAlbumDeletions ?? []
     }
 
+    func albumDeletionsWithoutFingerprints(lease: Int) throws -> Set<String> {
+        gate.lock(); defer { gate.unlock() }
+        try validateResourceLease193(lease)
+        let known = Set((stateValue.sharedAlbumFingerprints ?? [:]).keys)
+        return (stateValue.confirmedAlbumDeletions ?? []).subtracting(known)
+    }
+
     func sharedAlbumDeletionMarkers(lease: Int) throws -> Set<String> {
         gate.lock(); defer { gate.unlock() }
         try validateResourceLease193(lease)

@@ -445,6 +445,25 @@ final class PhotoSyncLibrary {
         return markers
     }
 
+    func resolvePriorSharedDeletionIDs(_ identifiers: Set<String>, peer: String, lease: Int) throws -> Set<String> {
+        let archive = XiaomiOriginalArchive(storage: storage, lease: lease)
+        var markers = Set<String>()
+        for id in identifiers {
+            try Task.checkCancellation()
+            guard let receipt = try receipt(peer: peer, remoteID: id, lease: lease),
+                  receipt.state == .verified || receipt.state == .reusedOriginal || receipt.state == .confirmedDeleted
+                  else { continue }
+            let manifest: MobileAlbumManifest
+            if let motion = try archive.relation(peer: peer, peerItem: id) {
+                manifest = motion
+            } else {
+                manifest = try MobileAlbumManifest(id: id, item: receipt.item)
+            }
+            markers.insert(manifest.deletionFingerprint)
+        }
+        return markers
+    }
+
     private func receiptKey(peer: String, remoteID: String) throws -> String {
         guard AppleSyncTransport.isHex(peer, length: 32), AppleSyncTransport.isHex(remoteID, length: 32)
               else { throw MediaError193.malformed }
