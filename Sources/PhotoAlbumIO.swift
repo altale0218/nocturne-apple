@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import Foundation
 import Photos
 import UIKit
@@ -816,13 +817,13 @@ enum PhotoAlbumDuplicates {
         let duration: Double
     }
 
-    struct Group {
+    struct Group: Codable {
         let exact: Bool
         let members: [Int]
         let video: Bool
     }
 
-    struct Results {
+    struct Results: Codable {
         let groups: [Group]
         let unavailable: Int
         let approximateIncomplete: Bool
@@ -903,10 +904,49 @@ enum PhotoAlbumDuplicates {
         return !first.video || abs(first.duration - second.duration) <= max(0.25, 0.015 * max(first.duration, second.duration))
     }
 
-    static func scan(storage: SecureStorage, albumID: String, lease: Int,
+    private struct SavedReview: Codable {
+        let stamp: Data
+        let result: Results
+        let unreadable: [Int]
+        let visualUnavailable: [Int]
+
+        func matches(_ stamp: Data, count: Int) -> Bool {
+            self.stamp == stamp && result.groups.allSatisfy { group in
+                group.members.count >= 2 && group.members.allSatisfy { (0..<count).contains($0) }
+            } && (unreadable + visualUnavailable).allSatisfy { (0..<count).contains($0) }
+        }
+    }
+
+    private static func revision(_ selection: PhotoSyncLibrary.Selection) throws -> Data {
+        var digest = SHA256()
+        digest.update(data: Data((selection.limited ? "limited\n" : "full\n").utf8))
+        for asset in selection.visible {
+            try Task.checkCancellation()
+            let modified = asset.modificationDate?.timeIntervalSinceReferenceDate
+            let created = asset.creationDate?.timeIntervalSinceReferenceDate
+            let identity = "\(asset.localIdentifier.utf8.count):\(asset.localIdentifier)|\(modified ?? -1)|\(created ?? -1)"
+            let media = "\(asset.mediaType.rawValue)|\(asset.mediaSubtypes.rawValue)|\(asset.pixelWidth)|\(asset.pixelHeight)|\(asset.duration)"
+            digest.update(data: Data("\(identity)|\(media)\n".utf8))
+        }
+        return Data(digest.finalize())
+    }
+
+    static func scan(storage: SecureStorage, albumID: String, lease: Int, reuseSaved: Bool = true,
                      progress: (String, Int, Int) -> Void) async throws -> (assets: [PHAsset], result: Results, unreadable: [Int], visualUnavailable: [Int]) {
         let library = PhotoSyncLibrary(storage: storage)
         let selected = try library.albumContents(albumID, lease: lease)
+        let stamp = try revision(selected)
+        let key = AppleSyncTransport.hash("duplicate-review/v2/" + albumID)
+        if reuseSaved,
+           let payload = try? storage.albumSyncRecord(key, lease: lease),
+           let decoded = try? (payload as NSData).decompressed(using: .lzfse) as Data,
+           let saved = try? JSONDecoder().decode(SavedReview.self, from: decoded),
+           saved.matches(stamp, count: selected.visible.count),
+           saved.unreadable.isEmpty, saved.visualUnavailable.isEmpty, !saved.result.approximateIncomplete {
+            try storage.validateResourceLease193(lease)
+            try Task.checkCancellation()
+            return (selected.visible, saved.result, saved.unreadable, saved.visualUnavailable)
+        }
         let source = try await PhotoAlbumSource.prepare(storage: storage, selected: selected,
                 namespace: "review/" + albumID, allowICloud: false, lease: lease) { done, total in
             progress("核验原片", done, total)
@@ -956,7 +996,18 @@ enum PhotoAlbumDuplicates {
             guard !batch.contains(where: { entries[$0].footprint != nil }) else { return nil }
             return batch.first
         }
-        return (assets, result, entries.filter { $0.raw == nil }.map(\.index), visualUnavailable)
+        let unreadable = entries.filter { $0.raw == nil }.map(\.index)
+        try Task.checkCancellation()
+        let current = try library.albumContents(albumID, lease: lease)
+        guard try revision(current) == stamp else { throw MediaError193.changed }
+        let report = SavedReview(stamp: stamp, result: result, unreadable: unreadable,
+                                 visualUnavailable: visualUnavailable)
+        let encoded = try JSONEncoder().encode(report)
+        let compressed = try (encoded as NSData).compressed(using: .lzfse) as Data
+        if compressed.count < 500 * 1024 {
+            try storage.writeAlbumSyncRecord(compressed, name: key, lease: lease)
+        }
+        return (assets, result, unreadable, visualUnavailable)
     }
 
     static func visualWorkItems(_ originals: [String?]) -> [[Int]] {

@@ -1731,6 +1731,53 @@ private final class AppleSyncPreviewImageController: UIViewController {
     }
 }
 
+private final class AppleDuplicateComparisonController: UIPageViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+    private let identifiers: [String]
+    private var selected: Int
+
+    init(assets: [PHAsset], selected: Int) {
+        self.identifiers = assets.map(\.localIdentifier)
+        self.selected = selected
+        super.init(transitionStyle: .scroll, navigationOrientation: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        dataSource = self
+        delegate = self
+        setViewControllers([page(selected)], direction: .forward, animated: false)
+        updateTitle()
+    }
+
+    private func page(_ index: Int) -> UIViewController {
+        let page = AppleSyncPreviewImageController(identifier: identifiers[index], reason: nil)
+        page.view.tag = index + 1
+        return page
+    }
+
+    private func updateTitle() { title = "照片对比 · \(selected + 1) / \(identifiers.count)" }
+
+    func pageViewController(_ controller: UIPageViewController, viewControllerBefore current: UIViewController) -> UIViewController? {
+        let index = current.view.tag - 2
+        return identifiers.indices.contains(index) ? page(index) : nil
+    }
+
+    func pageViewController(_ controller: UIPageViewController, viewControllerAfter current: UIViewController) -> UIViewController? {
+        let index = current.view.tag
+        return identifiers.indices.contains(index) ? page(index) : nil
+    }
+
+    func pageViewController(_ controller: UIPageViewController, didFinishAnimating finished: Bool,
+                            previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
+        guard completed, let current = controller.viewControllers?.first else { return }
+        selected = current.view.tag - 1
+        updateTitle()
+    }
+}
+
 final class AppleAlbumContentsController: UITableViewController, UITableViewDataSourcePrefetching {
     private let library: PhotoSyncLibrary
     private let storage: SecureStorage
@@ -1747,6 +1794,9 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
     private let empty = UILabel()
     private let reviewDetails = UILabel()
     private let reviewProgress = UIProgressView(progressViewStyle: .default)
+    private var selectingReviewItems = false
+    private lazy var selectionButton = UIBarButtonItem(title: "选择", style: .plain, target: self,
+                                                        action: #selector(toggleReviewSelection))
     private let editButton = UIBarButtonItem(title: "管理所选项", style: .plain, target: nil, action: nil)
     private let reviewButton = UIBarButtonItem(image: UIImage(systemName: "square.on.square"), style: .plain, target: nil, action: nil)
 
@@ -1777,10 +1827,11 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
         reviewButton.target = self; reviewButton.action = #selector(reviewDuplicates)
         reviewButton.accessibilityLabel = "检查重复与相似项目"
         navigationItem.rightBarButtonItems = [editButton, reviewButton]
-        refresh()
         if scanOnOpen {
             navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(closeReview))
-            DispatchQueue.main.async { [weak self] in self?.reviewDuplicates() }
+            startReview(reuseSaved: true)
+        } else {
+            refresh()
         }
     }
 
@@ -1805,7 +1856,7 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
         var newAssets: [PHAsset] = []
         for path in indexPaths {
             guard prefetched.count < 48 else { break }
-            guard prefetched[path] == nil, let item = asset(at: path) else { continue }
+            guard !diagnosticSections.contains(path.section), prefetched[path] == nil, let item = asset(at: path) else { continue }
             prefetched[path] = item
             if cached.insert(item.localIdentifier).inserted { newAssets.append(item) }
         }
@@ -1825,6 +1876,8 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
 
     private func refresh() {
         stopThumbnailPrefetch()
+        selectingReviewItems = false
+        tableView.allowsMultipleSelection = true
         review = nil
         diagnosticSections.removeAll()
         navigationItem.prompt = nil
@@ -1865,6 +1918,15 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if diagnosticSections.contains(indexPath.section) {
+            let diagnostic = tableView.dequeueReusableCell(withIdentifier: "review-diagnostic")
+                ?? UITableViewCell(style: .default, reuseIdentifier: "review-diagnostic")
+            diagnostic.textLabel?.text = "此项目暂未通过核验"
+            diagnostic.textLabel?.textColor = .secondaryLabel
+            diagnostic.imageView?.image = UIImage(systemName: "exclamationmark.circle")
+            diagnostic.selectionStyle = .none
+            return diagnostic
+        }
         let cell = tableView.dequeueReusableCell(withIdentifier: "album-item", for: indexPath) as! AppleAlbumAssetCell
         if let item = asset(at: indexPath) { cell.show(item, manager: images) }
         return cell
@@ -1877,11 +1939,31 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
     override func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
         diagnosticSections.contains(indexPath.section) ? nil : indexPath
     }
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) { updateActions() }
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        if let review, !selectingReviewItems, review.indices.contains(indexPath.section) {
+            tableView.deselectRow(at: indexPath, animated: false)
+            guard (try? storage.validateResourceLease193(lease)) != nil else { return }
+            let comparison = AppleDuplicateComparisonController(assets: review[indexPath.section].assets, selected: indexPath.row)
+            navigationController?.pushViewController(comparison, animated: true)
+        }
+        updateActions()
+    }
+
+    @objc private func toggleReviewSelection() {
+        selectingReviewItems.toggle()
+        tableView.allowsMultipleSelection = selectingReviewItems
+        for path in tableView.indexPathsForSelectedRows ?? [] { tableView.deselectRow(at: path, animated: false) }
+        updateActions()
+    }
     override func tableView(_ tableView: UITableView, didDeselectRowAt indexPath: IndexPath) { updateActions() }
     private func updateActions() {
         tableView.allowsSelection = !working
-        navigationItem.hidesBackButton = working
+        navigationItem.hidesBackButton = working && !scanOnOpen
+        selectionButton.title = selectingReviewItems ? "完成" : "选择"
+        let showsSelection = !working && review?.indices.contains(where: { !diagnosticSections.contains($0) }) == true
+        navigationItem.rightBarButtonItems = review == nil && !scanOnOpen ? [editButton, reviewButton]
+            : selectingReviewItems ? [editButton, selectionButton, reviewButton]
+            : showsSelection ? [selectionButton, reviewButton] : [reviewButton]
         editButton.isEnabled = !working && !(tableView.indexPathsForSelectedRows ?? []).isEmpty
         reviewButton.isEnabled = !working || reviewJob != nil
     }
@@ -1889,9 +1971,21 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
     @objc private func reviewDuplicates() {
         if let current = reviewJob { current.cancel(); return }
         guard !working else { return }
-        if review != nil { refresh(); return }
+        if review != nil && !scanOnOpen { refresh(); return }
+        startReview(reuseSaved: false)
+    }
+
+    private func startReview(reuseSaved: Bool) {
         working = true
-        title = "查重"
+        selectingReviewItems = false
+        tableView.allowsMultipleSelection = false
+        assets.removeAll()
+        review = nil
+        diagnosticSections.removeAll()
+        navigationItem.prompt = nil
+        tableView.backgroundView = nil
+        tableView.reloadData()
+        title = "重复与相似项目"
         stopThumbnailPrefetch()
         tableView.prefetchDataSource = nil
         visibleReviewProgress(phase: "准备检查原片", done: 0, total: 0)
@@ -1900,7 +1994,7 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
         reviewJob = Task {
             defer { reviewJob = nil; working = false; tableView.tableHeaderView = nil; tableView.prefetchDataSource = self; updateActions() }
             do {
-                let scanned = try await PhotoAlbumDuplicates.scan(storage: storage, albumID: album.identifier, lease: lease) { [weak self] phase, done, total in
+                let scanned = try await PhotoAlbumDuplicates.scan(storage: storage, albumID: album.identifier, lease: lease, reuseSaved: reuseSaved) { [weak self] phase, done, total in
                     DispatchQueue.main.async {
                         guard let self = self, self.reviewJob != nil else { return }
                         self.visibleReviewProgress(phase: phase, done: done, total: total)
@@ -1925,19 +2019,27 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
                 if !details.isEmpty && review?.isEmpty == false {
                     navigationItem.prompt = details.joined(separator: " · ")
                 }
-                reviewButton.image = UIImage(systemName: "list.bullet")
-                reviewButton.accessibilityLabel = "返回相册项目"
+                reviewButton.image = UIImage(systemName: scanOnOpen ? "arrow.clockwise" : "list.bullet")
+                reviewButton.accessibilityLabel = scanOnOpen ? "重新检查" : "返回相册项目"
                 tableView.reloadData()
             } catch is CancellationError {
-                refresh()
+                reviewFailed("检查已取消。点右上角重新检查。")
             } catch {
-                refresh()
+                reviewFailed("检查未完成。点右上角重新检查。")
                 let alert = UIAlertController(title: "未能完成检查", message: mediaFailure193(error), preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "好", style: .default))
                 present(alert, animated: true)
             }
         }
         updateActions()
+    }
+
+    private func reviewFailed(_ message: String) {
+        empty.text = message
+        tableView.backgroundView = empty
+        tableView.reloadData()
+        reviewButton.image = UIImage(systemName: "arrow.clockwise")
+        reviewButton.accessibilityLabel = "重新检查"
     }
 
     private func visibleReviewProgress(phase: String, done: Int, total: Int) {
@@ -1966,6 +2068,19 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
         guard !working else { return }
         let selected = (tableView.indexPathsForSelectedRows ?? []).compactMap { asset(at: $0) }
         guard !selected.isEmpty else { return }
+        if let review {
+            let identifiers = Set(selected.map(\.localIdentifier))
+            let removesWholeGroup = review.enumerated().contains { index, group in
+                !diagnosticSections.contains(index) && !group.assets.isEmpty
+                    && group.assets.allSatisfy { identifiers.contains($0.localIdentifier) }
+            }
+            if removesWholeGroup {
+                let alert = UIAlertController(title: "请在每组保留至少一个项目", message: nil, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "好", style: .default))
+                present(alert, animated: true)
+                return
+            }
+        }
         let menu = UIAlertController(title: "管理 \(selected.count) 个项目", message: nil, preferredStyle: .actionSheet)
         menu.popoverPresentationController?.barButtonItem = editButton
         if !album.isLibraryScope {
@@ -1974,19 +2089,10 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
             })
         }
         menu.addAction(UIAlertAction(title: "删除系统原片", style: .destructive) { [weak self] _ in
-            self?.confirmDeletion(selected)
+            self?.modify(selected, delete: true)
         })
         menu.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(menu, animated: true)
-    }
-
-    private func confirmDeletion(_ selected: [PHAsset]) {
-        let alert = UIAlertController(title: "删除 \(selected.count) 个系统原片？",
-            message: "照片和视频将从 iOS 照片图库移入「最近删除」。还需通过系统确认。局域网另一台设备的相册不会随此操作删除。",
-            preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "继续", style: .destructive) { [weak self] _ in self?.modify(selected, delete: true) })
-        present(alert, animated: true)
     }
 
     private func modify(_ selected: [PHAsset], delete: Bool) {
@@ -1994,7 +2100,11 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
         working = true
         updateActions()
         Task {
-            defer { working = false; refresh() }
+            defer {
+                working = false
+                if scanOnOpen || review != nil { startReview(reuseSaved: false) }
+                else { refresh() }
+            }
             do {
                 if delete { _ = try await library.deleteSystemOriginals(selected, lease: lease) }
                 else { try await library.removeAlbumMembership(selected, albumID: album.identifier, lease: lease) }
