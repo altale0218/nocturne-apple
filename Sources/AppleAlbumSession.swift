@@ -175,7 +175,7 @@ private struct AppleAlbumSession {
 
     func transfer(peer: AppleSyncTransport.Peer, local: AppleSyncTransport.Identity, album: PhotoSyncLibrary.Album,
                   sendTo androidTarget: String?, receiveFrom androidSource: String?, receiveAllAndroid: Bool = false, allowICloud: Bool,
-                  approvePreview: @escaping (String) async -> Bool,
+                  approvePreview: @escaping (PreviewReport) async -> Bool,
                   progress: @escaping (TransferStatus) -> Void) async throws -> String {
         guard !(receiveAllAndroid && androidSource != nil), androidTarget != nil || androidSource != nil || receiveAllAndroid else { throw MediaError193.malformed }
         guard album.identifier != PhotoSyncLibrary.Album.recent.identifier || (androidSource == nil && !receiveAllAndroid) else { throw MediaError193.unavailable }
@@ -214,6 +214,13 @@ private struct AppleAlbumSession {
         return false
     }
 
+    struct PreviewReport {
+        let summary: String
+        let outgoing: MobileAlbumTransfer.PreviewTotals
+        let incoming: MobileAlbumTransfer.PreviewTotals
+        let source: PhotoAlbumSource?
+    }
+
     private static func previewReport(_ outgoing: MobileAlbumTransfer.PreviewTotals, _ incoming: MobileAlbumTransfer.PreviewTotals,
                                       _ upload: Int64, _ download: Int64) -> String {
         func duration(_ seconds: Int64) -> String {
@@ -237,7 +244,7 @@ private struct AppleAlbumSession {
     private func transferPass(peer: AppleSyncTransport.Peer, local: AppleSyncTransport.Identity,
                               catalog: TransferCatalog, album: PhotoSyncLibrary.Album, allowICloud: Bool,
                               androidTarget: String?, androidSource: String?, receiveAllAndroid: Bool,
-                              resuming: Bool, approvePreview: @escaping (String) async -> Bool,
+                              resuming: Bool, approvePreview: @escaping (PreviewReport) async -> Bool,
                               progress: @escaping (TransferStatus) -> Void,
                               archiveAudit: XiaomiOriginalArchive.AndroidAudit? = nil) async throws -> String {
         try Task.checkCancellation()
@@ -351,9 +358,10 @@ private struct AppleAlbumSession {
                 return ""
             }
             stage = "等待双方确认同步报告"
-            let report = Self.previewReport(outbound, inbound, outgoingRate, incomingRate)
+            let summary = Self.previewReport(outbound, inbound, outgoingRate, incomingRate)
+            let report = PreviewReport(summary: summary, outgoing: outbound, incoming: inbound, source: catalog.source)
             try await channel.sendObject(1, ["op": "album-preview-rate1", "rate": outgoingRate])
-            progress(TransferStatus(message: report, preparation: 4))
+            progress(TransferStatus(message: summary, preparation: 4))
             let approved = try await MobileAlbumTransfer.withWaiting(channel) { await approvePreview(report) }
             try Task.checkCancellation()
             try await channel.sendObject(1, ["op": "album-preview-confirm1", "approved": approved])
@@ -1199,13 +1207,15 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
     }
 
-    @MainActor private func confirmPreview(_ report: String) async -> Bool {
+    @MainActor private func confirmPreview(_ report: AppleAlbumSession.PreviewReport) async -> Bool {
         guard viewIfLoaded?.window != nil, presentedViewController == nil, !Task.isCancelled else { return false }
         return await withCheckedContinuation { reply in
             codeReply = reply
             let controller = UIViewController()
             controller.view.backgroundColor = .systemGroupedBackground
-            controller.isModalInPresentation = true
+            let navigation = UINavigationController(rootViewController: controller)
+            navigation.isModalInPresentation = true
+            controller.title = "确认相册同步"
             let scroll = UIScrollView()
             let stack = UIStackView()
             stack.axis = .vertical
@@ -1225,8 +1235,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
                 stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)
             ])
-            stack.addArrangedSubview(Self.label("确认相册同步", style: .title2))
-            let sections = report.components(separatedBy: "\n\n")
+            let sections = report.summary.components(separatedBy: "\n\n")
             for (index, icon) in ["arrow.up.circle.fill", "arrow.down.circle.fill"].enumerated() where sections.indices.contains(index) {
                 let name = index == 0 ? "发送到 Android" : "接收到 iPhone"
                 let heading = Self.label(name, style: .headline)
@@ -1237,7 +1246,34 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 row.spacing = 8
                 let contents = String(sections[index].dropFirst("【发送】".count))
                 let card = UIStackView()
-                Self.styleCard(card, views: [row, Self.label(contents, style: .body)])
+                let totals = index == 0 ? report.outgoing : report.incoming
+                let source = index == 0 ? report.source : nil
+                let all = totals.details + (source?.historyReviewItems ?? [])
+                let groups = Dictionary(grouping: all, by: \.category)
+                let buttons = MobileAlbumTransfer.PreviewCategory.allCases.map { category -> UIButton in
+                    let items = groups[category] ?? []
+                    let total: Int
+                    switch category {
+                    case .matched: total = totals.duplicates
+                    case .pending: total = totals.pending
+                    case .review: total = totals.deferred
+                    }
+                    var config = UIButton.Configuration.tinted()
+                    config.title = "\(category.title) · \(total) 项"
+                    config.image = UIImage(systemName: "chevron.right")
+                    config.imagePlacement = .trailing
+                    config.imagePadding = 8
+                    let button = UIButton(configuration: config)
+                    button.contentHorizontalAlignment = .leading
+                    button.isEnabled = total > 0
+                    button.addAction(UIAction { [weak navigation] _ in
+                        navigation?.pushViewController(AppleSyncPreviewItemsController(
+                            category: category, items: items, unavailable: max(0, total - items.count), source: source
+                        ), animated: true)
+                    }, for: .touchUpInside)
+                    return button
+                }
+                Self.styleCard(card, views: [row, Self.label(contents, style: .body)] + buttons)
                 stack.addArrangedSubview(card)
             }
             if sections.count > 2 { stack.addArrangedSubview(Self.label(sections[2], style: .footnote)) }
@@ -1247,12 +1283,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 config.image = UIImage(systemName: icon)
                 config.imagePadding = 8
                 let button = UIButton(configuration: config)
-                button.addAction(UIAction { [weak self, weak controller] _ in
-                    controller?.dismiss(animated: true) { self?.replyToCode(accepted) }
+                button.addAction(UIAction { [weak self, weak navigation] _ in
+                    navigation?.dismiss(animated: true) { self?.replyToCode(accepted) }
                 }, for: .touchUpInside)
                 stack.addArrangedSubview(button)
             }
-            present(controller, animated: true)
+            present(navigation, animated: true)
         }
     }
 
@@ -1482,6 +1518,141 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
 }
 
 /// Destructive actions are always scoped to the albums and originals selected on this device.
+private final class AppleSyncPreviewItemsController: UITableViewController {
+    private typealias Item = MobileAlbumTransfer.PreviewItem
+
+    private let category: MobileAlbumTransfer.PreviewCategory
+    private let items: [Item]
+    private let unavailable: Int
+    private let source: PhotoAlbumSource?
+    private var reviewed = Set<Int>()
+
+    init(category: MobileAlbumTransfer.PreviewCategory, items: [MobileAlbumTransfer.PreviewItem],
+         unavailable: Int, source: PhotoAlbumSource?) {
+        self.category = category
+        self.items = items
+        self.unavailable = unavailable
+        self.source = source
+        super.init(style: .insetGrouped)
+        title = category.title
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { items.count }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        let missing = unavailable > 0 ? "\(unavailable) 项暂时没有可用的逐项记录。" : ""
+        if category == .review {
+            return [missing, "标为已查看只记录本次查看。待核验原件继续暂缓传输。"].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        return missing.isEmpty ? nil : missing
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let item = items[indexPath.row]
+        let cell = tableView.dequeueReusableCell(withIdentifier: "sync-item") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "sync-item")
+        cell.textLabel?.text = item.manifest.resources.first?.filename ?? "相册项目"
+        let date = item.manifest.captureMillis.map {
+            Date(timeIntervalSince1970: Double($0) / 1_000).formatted(date: .numeric, time: .shortened)
+        } ?? "日期未知"
+        let size = ByteCountFormatter.string(fromByteCount: item.manifest.byteCount, countStyle: .file)
+        cell.detailTextLabel?.text = [date, size, item.reason].compactMap { $0 }.joined(separator: " · ")
+        cell.detailTextLabel?.numberOfLines = 0
+        cell.accessoryType = reviewed.contains(indexPath.row) ? .checkmark : .disclosureIndicator
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let item = items[indexPath.row]
+        let localID = item.localIdentifier ?? source?.previewLocalIdentifier(item.manifest.id)
+        let detail = AppleSyncPreviewImageController(identifier: localID, reason: item.reason)
+        detail.title = item.manifest.resources.first?.filename ?? "相册项目"
+        if category == .review {
+            detail.navigationItem.rightBarButtonItem = UIBarButtonItem(
+                title: reviewed.contains(indexPath.row) ? "已查看" : "标为已查看", primaryAction: UIAction { [weak self, weak detail] _ in
+                    self?.reviewed.insert(indexPath.row)
+                    detail?.navigationItem.rightBarButtonItem?.title = "已查看"
+                    self?.tableView.reloadRows(at: [indexPath], with: .none)
+                }
+            )
+        }
+        navigationController?.pushViewController(detail, animated: true)
+    }
+}
+
+private final class AppleSyncPreviewImageController: UIViewController {
+    private let identifier: String?
+    private let reason: String?
+    private var request: PHImageRequestID?
+    private let image = UIImageView()
+    private let status = UILabel()
+
+    init(identifier: String?, reason: String?) {
+        self.identifier = identifier
+        self.reason = reason
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        image.contentMode = .scaleAspectFit
+        image.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        image.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        status.font = .preferredFont(forTextStyle: .footnote)
+        status.adjustsFontForContentSizeCategory = true
+        status.textAlignment = .center
+        status.textColor = .secondaryLabel
+        status.numberOfLines = 0
+        let stack = UIStackView(arrangedSubviews: [image, status])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        let area = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: area.topAnchor, constant: 12),
+            stack.leadingAnchor.constraint(equalTo: area.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: area.trailingAnchor, constant: -16),
+            stack.bottomAnchor.constraint(equalTo: area.bottomAnchor, constant: -12)
+        ])
+        guard let identifier, let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject else {
+            status.text = [reason, "该项目在本机没有可用的相册预览。"].compactMap { $0 }.joined(separator: "\n")
+            return
+        }
+        status.text = "正在读取本机预览…"
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .opportunistic
+        options.isNetworkAccessAllowed = false
+        request = PHImageManager.default().requestImage(
+            for: asset, targetSize: CGSize(width: 1440, height: 1440), contentMode: .aspectFit, options: options
+        ) { [weak self] image, info in
+            let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) == true
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let image {
+                    self.image.image = image
+                    self.status.text = self.reason
+                } else if !degraded, self.image.image == nil {
+                    self.status.text = [self.reason, "本机预览暂不可用。"].compactMap { $0 }.joined(separator: "\n")
+                }
+            }
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isMovingFromParent || navigationController?.isBeingDismissed == true, let request {
+            PHImageManager.default().cancelImageRequest(request)
+            self.request = nil
+        }
+    }
+}
+
 final class AppleAlbumContentsController: UITableViewController, UITableViewDataSourcePrefetching {
     private let library: PhotoSyncLibrary
     private let storage: SecureStorage

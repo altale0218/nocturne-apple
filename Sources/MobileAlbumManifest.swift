@@ -124,5 +124,6 @@ struct MobileAlbumManifest: Codable {
         }
         func match(_ asset: MobileAlbumManifest, metadata: String = "") -> String? { existing[asset.key]?[metadata] }
         func containsOriginal(_ asset: MobileAlbumManifest) -> Bool { existing[asset.key] != nil }
+        func representative(_ asset: MobileAlbumManifest) -> String? { existing[asset.key]?.values.min() }
     }
 }

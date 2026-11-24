@@ -187,10 +187,33 @@ enum MobileAlbumTransfer {
         }
     }
 
+    enum PreviewCategory: CaseIterable {
+        case matched, pending, review
+
+        var title: String {
+            switch self {
+            case .matched: return "已同步或已存在"
+            case .pending: return "尚未同步"
+            case .review: return "待核验"
+            }
+        }
+    }
+
+    struct PreviewItem {
+        let manifest: MobileAlbumManifest
+        let category: PreviewCategory
+        let localIdentifier: String?
+        var reason: String? = nil
+    }
+
     struct PreviewSelection {
         let pending: [String]
         let duplicates: Int
         let deferred: Int
+        var duplicateIDs: [String]? = nil
+        var deferredIDs: [String]? = nil
+        var localIdentifiers: [String: String] = [:]
+        var reasons: [String: String] = [:]
     }
 
     struct PreviewTotals {
@@ -200,6 +223,7 @@ enum MobileAlbumTransfer {
         var bytes: Int64 = 0
         private var approved: [String: String] = [:]
         private var originals = Set<String>()
+        var details: [PreviewItem] = []
 
         mutating func record(_ choice: PreviewSelection, page: MobileAlbumManifest.Page,
                              items: [String: MobileAlbumManifest]) throws {
@@ -208,13 +232,46 @@ enum MobileAlbumTransfer {
                   choice.duplicates <= page.assets.count, choice.deferred <= page.assets.count,
                   choice.pending.count + choice.duplicates + choice.deferred == page.assets.count else { throw MediaError193.changed }
             let wanted = try MobileAlbumTransfer.requested(choice.pending, items: items)
+            let remaining = Set(items.keys).subtracting(wanted)
+            var matchedIDs = try choice.duplicateIDs.map { try MobileAlbumTransfer.requested($0, items: items) }
+            var reviewIDs = try choice.deferredIDs.map { try MobileAlbumTransfer.requested($0, items: items) }
+            if let matchedIDs, matchedIDs.count != choice.duplicates || !Set(matchedIDs).isSubset(of: remaining) {
+                throw MediaError193.malformed
+            }
+            if let reviewIDs, reviewIDs.count != choice.deferred || !Set(reviewIDs).isSubset(of: remaining) {
+                throw MediaError193.malformed
+            }
+            if let matchedIDs, let reviewIDs, !Set(matchedIDs).isDisjoint(with: reviewIDs) {
+                throw MediaError193.malformed
+            }
+            if matchedIDs == nil, let reviewIDs { matchedIDs = Array(remaining.subtracting(reviewIDs)) }
+            if reviewIDs == nil, let matchedIDs { reviewIDs = Array(remaining.subtracting(matchedIDs)) }
+            let matched = Set(matchedIDs ?? (choice.deferred == 0 ? Array(remaining) : []))
+            let review = Set(reviewIDs ?? (choice.duplicates == 0 ? Array(remaining) : []))
+            var pendingIDs = Set<String>()
+            var sameOriginalIDs = Set<String>()
             duplicates += choice.duplicates
             deferred += choice.deferred
             for id in wanted {
                 guard let item = items[id] else { throw MediaError193.changed }
-                if !originals.insert(item.transferKey).inserted { duplicates += 1; continue }
+                if !originals.insert(item.transferKey).inserted {
+                    duplicates += 1
+                    sameOriginalIDs.insert(id)
+                    continue
+                }
+                pendingIDs.insert(id)
                 guard item.byteCount <= maximumOriginalBytes - bytes else { throw MediaError193.tooLarge }
                 bytes += item.byteCount; pending += 1; approved[id] = item.transferKey
+            }
+            for item in page.assets {
+                let category: PreviewCategory
+                if pendingIDs.contains(item.id) { category = .pending }
+                else if matched.contains(item.id) || sameOriginalIDs.contains(item.id) { category = .matched }
+                else if review.contains(item.id) { category = .review }
+                else { continue }
+                let reason = sameOriginalIDs.contains(item.id) ? "本次清单中已有相同原件，只安排传输一次。" : choice.reasons[item.id]
+                details.append(PreviewItem(manifest: item, category: category,
+                                           localIdentifier: choice.localIdentifiers[item.id], reason: reason))
             }
         }
 
@@ -238,7 +295,13 @@ enum MobileAlbumTransfer {
             guard let pending = response["assets"] as? [String], let duplicate = response["duplicates"] as? Int,
                   let deferred = response["deferred"] as? Int else { throw MediaError193.malformed }
             let items = Dictionary(uniqueKeysWithValues: page.assets.map { ($0.id, $0) })
-            try totals.record(.init(pending: pending, duplicates: duplicate, deferred: deferred), page: page, items: items)
+            let matchedIDs = response["duplicateIDs"]
+            let deferredIDs = response["deferredIDs"]
+            guard matchedIDs == nil || matchedIDs is [String],
+                  deferredIDs == nil || deferredIDs is [String] else { throw MediaError193.malformed }
+            try totals.record(.init(pending: pending, duplicates: duplicate, deferred: deferred,
+                                    duplicateIDs: matchedIDs as? [String], deferredIDs: deferredIDs as? [String]),
+                              page: page, items: items)
             progress(seen.count, 0, count)
         }
         guard seen.count == count else { throw MediaError193.changed }
@@ -281,8 +344,10 @@ enum MobileAlbumTransfer {
             let choice = try choose(page)
             try totals.record(choice, page: page, items: items)
             progress(seen.count, 0, count)
-            try await channel.sendObject(2, packetFor("album-preview-result1", page: page.id, fields: [
-                "assets": choice.pending, "duplicates": choice.duplicates, "deferred": choice.deferred]))
+            var result: [String: Any] = ["assets": choice.pending, "duplicates": choice.duplicates, "deferred": choice.deferred]
+            if let ids = choice.duplicateIDs { result["duplicateIDs"] = ids }
+            if let ids = choice.deferredIDs { result["deferredIDs"] = ids }
+            try await channel.sendObject(2, packetFor("album-preview-result1", page: page.id, fields: result))
         }
     }
 

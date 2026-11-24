@@ -387,6 +387,38 @@ final class NocturneTests: XCTestCase {
         XCTAssertNil(index.match(lookalike, metadata: "same-place"))
     }
 
+    func testAlbumPreviewClassifiesExactRowsAndRejectsOverlappingCategories() throws {
+        let asset = try (1...4).map { number in
+            let id = String(repeating: String(number), count: 32)
+            let resource = PhotoSyncLibrary.Resource(role: 1, filename: "IMG.HEIC", uti: "public.heic",
+                                                     bytes: 400, sha256: String(repeating: number < 3 ? "a" : "b", count: 64))
+            return try MobileAlbumManifest(id: id, layout: .image, captureMillis: 1_700_000_000_000,
+                                           location: nil, favorite: false, resources: [resource])
+        }
+        let page = MobileAlbumManifest.Page(schema: MobileAlbumManifest.schema, id: String(repeating: "c", count: 32), assets: asset)
+        let items = Dictionary(uniqueKeysWithValues: asset.map { ($0.id, $0) })
+        let pending = [asset[0].id, asset[1].id]
+        var totals = MobileAlbumTransfer.PreviewTotals()
+        try totals.record(.init(pending: pending, duplicates: 1, deferred: 1,
+                                duplicateIDs: [asset[2].id], deferredIDs: [asset[3].id]), page: page, items: items)
+        XCTAssertEqual(totals.pending, 1)
+        XCTAssertEqual(totals.duplicates, 2)
+        XCTAssertEqual(totals.deferred, 1)
+        XCTAssertEqual(totals.bytes, 400)
+        XCTAssertEqual(totals.details.map(\.category), [.pending, .matched, .matched, .review])
+        XCTAssertTrue(totals.allows(asset[0]))
+        XCTAssertFalse(totals.allows(asset[1]))
+
+        var olderPeer = MobileAlbumTransfer.PreviewTotals()
+        try olderPeer.record(.init(pending: pending, duplicates: 1, deferred: 1), page: page, items: items)
+        XCTAssertEqual(olderPeer.details.map(\.category), [.pending, .matched])
+
+        var malformed = MobileAlbumTransfer.PreviewTotals()
+        XCTAssertThrowsError(try malformed.record(.init(pending: pending, duplicates: 1, deferred: 1,
+                                                        duplicateIDs: [asset[2].id], deferredIDs: [asset[2].id]),
+                                                   page: page, items: items))
+        XCTAssertEqual(malformed.pending, 0)
+    }
     func testAlbumReceiptWindowBoundsOutstandingFilesAndHandlesLargeOriginals() {
         var window = MobileAlbumTransfer.PageWindow()
         for index in 1...32 {

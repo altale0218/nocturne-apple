@@ -91,6 +91,16 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
     private(set) var confirmed = Set<String>()
     private(set) var unavailable: Int
     var count: Int { outgoing.count }
+
+    func previewLocalIdentifier(_ id: String) -> String? { byID[id]?.asset.localIdentifier }
+
+    var historyReviewItems: [MobileAlbumTransfer.PreviewItem] {
+        rows.compactMap { row in
+            guard row.reclaimed || row.needsHistoryReview else { return nil }
+            let reason = row.reclaimed ? "本机已释放原始实况归档。" : "找到历史导入记录，需要核对原件对应关系。"
+            return .init(manifest: row.manifest, category: .review, localIdentifier: row.asset.localIdentifier, reason: reason)
+        }
+    }
     var reclaimedCount: Int { rows.lazy.filter(\.reclaimed).count }
     var historyReviewCount: Int { rows.count - outgoing.count - reclaimedCount }
     var originalBytes: Int64? { outgoing.reduce(0) { $0 + $1.manifest.byteCount } }
@@ -375,26 +385,41 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
     func preview(_ page: MobileAlbumManifest.Page) throws -> MobileAlbumTransfer.PreviewSelection {
         try storage.validateResourceLease193(lease)
         var pending: [String] = []
-        var duplicate = 0
-        var deferred = 0
+        var duplicates: [String] = []
+        var deferred: [String] = []
+        var localIdentifiers: [String: String] = [:]
+        var reasons: [String: String] = [:]
         for item in page.assets {
             try Task.checkCancellation()
-            if index.containsOriginal(item) {
-                duplicate += 1
+            if let local = index.representative(item) {
+                duplicates.append(item.id)
+                localIdentifiers[item.id] = local
             } else if let receipt = try library.receipt(peer: peer, remoteID: item.id, lease: lease) {
                 if try matchesReceipt(item, receipt: receipt) {
-                    duplicate += 1
+                    duplicates.append(item.id)
+                    localIdentifiers[item.id] = receipt.identifier
                 } else {
-                    deferred += 1
+                    deferred.append(item.id)
+                    if receipt.state == .confirmedDeleted {
+                        reasons[item.id] = "本机曾确认删除，继续保留删除状态。"
+                    } else {
+                        localIdentifiers[item.id] = receipt.identifier
+                        reasons[item.id] = "历史回执与当前相册原件需要进一步核对。"
+                    }
                 }
-            } else if item.captureMillis == nil
-                        || (item.layout != .motion && !PHAssetCreationRequest.supportsAssetResourceTypes(item.resources.map { NSNumber(value: $0.role) })) {
-                deferred += 1
+            } else if item.captureMillis == nil {
+                deferred.append(item.id)
+                reasons[item.id] = "缺少可信的拍摄日期。"
+            } else if item.layout != .motion,
+                      !PHAssetCreationRequest.supportsAssetResourceTypes(item.resources.map { NSNumber(value: $0.role) }) {
+                deferred.append(item.id)
+                reasons[item.id] = "系统相册暂不支持这组原件资源。"
             } else {
                 pending.append(item.id)
             }
         }
-        return .init(pending: pending, duplicates: duplicate, deferred: deferred)
+        return .init(pending: pending, duplicates: duplicates.count, deferred: deferred.count,
+                     duplicateIDs: duplicates, deferredIDs: deferred, localIdentifiers: localIdentifiers, reasons: reasons)
     }
 
     private func matchesReceipt(_ manifest: MobileAlbumManifest, receipt: PhotoSyncLibrary.ImportReceipt) throws -> Bool {
