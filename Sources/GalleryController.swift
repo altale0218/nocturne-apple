@@ -10,7 +10,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     let layout = GalleryLayout(), background = FlowBackground(), panel = PreparationPanel()
     private(set) var collection: UICollectionView!
     private let titleLabel = UILabel()
-    private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
+    private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .prominent))
     private let statusMask = UIView()
     private let frostGradient = CAGradientLayer()
     private let statusTint = CAGradientLayer()
@@ -149,14 +149,14 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let safe = view.safeAreaInsets
         let headerBottom = safe.top + 72
         let right = view.bounds.width - safe.right - 16
-        let titleLeft = safe.left + 20
-        let actionTop = safe.top + 8
+        let titleLeft = safe.left + 72
+        let actionTop = safe.top + 3
         moreButton.frame = CGRect(x: right - 48, y: actionTop, width: 48, height: 48)
         selectionMore.frame = moreButton.frame.offsetBy(dx: -56, dy: 0)
-        navButton.frame = CGRect(x: titleLeft, y: view.bounds.height - safe.bottom - 60, width: 48, height: 48)
+        navButton.frame = CGRect(x: safe.left + 14, y: actionTop, width: 48, height: 48)
         let titleRight = selecting193 ? selectionMore.frame.minX : moreButton.frame.minX
         titleLabel.frame = CGRect(x: titleLeft, y: actionTop, width: max(1, titleRight - titleLeft - 10), height: 48)
-        let frostBounds = CGRect(x: 0, y: 0, width: view.bounds.width, height: headerBottom + 10)
+        let frostBounds = CGRect(x: 0, y: 0, width: view.bounds.width, height: headerBottom + 28)
         statusFrost.frame = frostBounds
         let resizedFrost = statusMask.frame != statusFrost.bounds
         CATransaction.begin()
@@ -171,7 +171,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         CATransaction.commit()
         let previousTop = collection.contentInset.top, atTop = collection.contentOffset.y <= -collection.contentInset.top + 1
         collection.frame = CGRect(x: safe.left, y: 0, width: view.bounds.width - safe.left - safe.right, height: view.bounds.height)
-        collection.contentInset.top = headerBottom; collection.contentInset.bottom = safe.bottom + 64
+        collection.contentInset.top = headerBottom; collection.contentInset.bottom = safe.bottom + 12
         collection.scrollIndicatorInsets = UIEdgeInsets(top: collection.contentInset.top, left: 0, bottom: safe.bottom, right: 0)
         if !placedInsets193 || atTop { collection.contentOffset.y = -collection.contentInset.top }
         else if previousTop != collection.contentInset.top { collection.contentOffset.y += previousTop - collection.contentInset.top }
@@ -208,7 +208,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     func applyTheme() {
         view.backgroundColor = Theme.background(dark); titleLabel.textColor = Theme.text(dark)
         let base = Theme.background(dark)
-        statusTint.colors = [base.withAlphaComponent(0.68).cgColor, base.withAlphaComponent(0.46).cgColor, base.withAlphaComponent(0).cgColor]
+        statusTint.colors = [base.withAlphaComponent(0.14).cgColor, base.withAlphaComponent(0.07).cgColor, base.withAlphaComponent(0).cgColor]
         statusTint.locations = [0, 0.50, 1]
         for button in [navButton, moreButton, selectionMore] {
             button.tintColor = Theme.text(dark)
@@ -333,6 +333,11 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             let visible = self.collection.convert(self.collection.bounds, to: window)
             frame.origin.y = frame.midY < visible.midY ? visible.minY - frame.height : visible.maxY
             return destination.convert(frame, from: window)
+        }
+        viewer.returnImageHost = { [weak self] ghost in
+            guard let self, self.foreground.window != nil else { return nil }
+            self.foreground.insertSubview(ghost, belowSubview: self.statusFrost)
+            return self.foreground
         }
         present(viewer, animated: false)
     }
@@ -862,17 +867,37 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         header.text = privateMode ? "Nocturne Private" : "Nocturne"
         header.font = .preferredFont(forTextStyle: .title2)
         header.adjustsFontForContentSizeCategory = true
-        stack.addArrangedSubview(header)
+        let brand = UIStackView(arrangedSubviews: [header])
+        brand.isLayoutMarginsRelativeArrangement = true
+        brand.layoutMargins.left = 12
+        stack.addArrangedSubview(brand)
         for (index, row) in sidebarRows193.dropLast().enumerated() {
             let button = UIButton(type: .system)
             button.tag = index
-            button.setTitle("  " + row.0, for: .normal)
-            if #available(iOS 13, *) { button.setImage(UIImage(systemName: row.1), for: .normal) }
-            button.contentHorizontalAlignment = .leading
-            button.tintColor = Theme.text(dark)
-            button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
-            button.titleLabel?.font = .preferredFont(forTextStyle: .body)
-            button.titleLabel?.adjustsFontForContentSizeCategory = true
+            let icon = UIImageView()
+            if #available(iOS 13, *) { icon.image = UIImage(systemName: row.1) }
+            icon.contentMode = .center
+            icon.tintColor = Theme.text(dark)
+            icon.widthAnchor.constraint(equalToConstant: 28).isActive = true
+            let label = UILabel()
+            label.text = row.0
+            label.textColor = Theme.text(dark)
+            label.font = .preferredFont(forTextStyle: .body)
+            label.adjustsFontForContentSizeCategory = true
+            label.adjustsFontSizeToFitWidth = true
+            label.minimumScaleFactor = 0.75
+            let contents = UIStackView(arrangedSubviews: [icon, label])
+            contents.spacing = 10
+            contents.alignment = .center
+            contents.isUserInteractionEnabled = false
+            contents.translatesAutoresizingMaskIntoConstraints = false
+            button.addSubview(contents)
+            NSLayoutConstraint.activate([
+                contents.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 12),
+                contents.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -8),
+                contents.centerYAnchor.constraint(equalTo: button.centerYAnchor)
+            ])
+            button.accessibilityLabel = row.0
             button.layer.cornerRadius = 12
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
             if index < pages.count && pages[index].0 == filter {

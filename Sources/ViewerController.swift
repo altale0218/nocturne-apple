@@ -12,14 +12,6 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private var liveHolding193 = false
     private var fullReady193 = false
     private weak var moreButton193: UIButton?
-    private var viewerMenu: UIView?
-    private var viewerMenuCard: UIVisualEffectView?
-    private var viewerMenuPulse: CADisplayLink?
-    private var viewerMenuStart: CFTimeInterval = 0
-    private var viewerMenuFrom: CGFloat = 0
-    private var viewerMenuProgress: CGFloat = 0
-    private var viewerMenuOpening = false
-    private var viewerMenuAction: (() -> Void)?
     private var moving193 = false
     private var privateLive193: AVPlayer?
     private var privateLiveObservation193: NSKeyValueObservation?
@@ -64,6 +56,9 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private var closing199 = false
     private var immersive = false
     private let immersionShade = UIView()
+    private let topFrost = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
+    private let topFrostMask = UIView()
+    private let topFrostGradient = CAGradientLayer()
     private var stripCommit: DispatchWorkItem?
     private var stripPreview = false
     private var lastStripFling: CFTimeInterval = 0
@@ -74,6 +69,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     var addPrivate199: ((UIViewController, [MediaAsset193]) -> Void)?
     var openingFrame199: CGRect?
     var openingImage199: UIImage?
+    var returnImageHost: ((UIImageView) -> UIView?)?
     var returnFrame199: ((String, UIView) -> CGRect?)?
     init(assets: [MediaAsset193], selected: Int, repository: PhotoRepository, storage: SecureStorage, clock: SessionClock, initialPreviewReady: Bool = false) {
         self.assets = assets; self.selected = selected; self.repository = repository; self.storage = storage; self.clock = clock; self.initialPreviewReady = initialPreviewReady
@@ -98,23 +94,15 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         let back = Theme.button("chevron.left", target: self, action: #selector(close)), more = Theme.button("ellipsis", target: self, action: #selector(menu))
         moreButton193 = more
         back.frame = CGRect(x: 12, y: 8, width: 48, height: 48); more.autoresizingMask = [.flexibleLeftMargin]; more.frame = CGRect(x: 260, y: 8, width: 48, height: 48)
-        for button in [back, more] { button.tintColor = .white; button.backgroundColor = UIColor(white: 0, alpha: 0.25); button.layer.cornerRadius = 16; chrome.addSubview(button) }
-        more.backgroundColor = UIColor(white: 0.14, alpha: 0.58)
-        more.layer.cornerRadius = 24; more.clipsToBounds = false
+        back.accessibilityLabel = "返回图库"
         more.accessibilityLabel = "更多查看器选项"
-        more.layer.shadowOpacity = 0
-        if #available(iOS 15, *) {
-            var plain = UIButton.Configuration.plain()
-            if #available(iOS 26, *) { plain = .glass(); more.backgroundColor = .clear }
-            plain.image = UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))
-            plain.baseForegroundColor = .white
-            plain.cornerStyle = .capsule
-            more.configuration = plain
-        }
-        pagePoster.contentMode = .scaleAspectFit
-        pagePoster.isUserInteractionEnabled = false
-        pagePoster.isHidden = true
-        stage.addSubview(pagePoster)
+        topFrost.isUserInteractionEnabled = false
+        topFrostGradient.colors = [UIColor.black.cgColor, UIColor.black.withAlphaComponent(0.75).cgColor, UIColor.clear.cgColor]
+        topFrostGradient.locations = [0, 0.57, 1]
+        topFrostMask.layer.addSublayer(topFrostGradient)
+        stage.addSubview(topFrost)
+        styleChromeButton(back, symbol: "chevron.left")
+        styleChromeButton(more, symbol: "ellipsis")
         stage.addSubview(chrome)
         facts.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium); facts.textColor = UIColor(white: 1, alpha: 0.75); facts.textAlignment = .right
         controls.addSubview(facts)
@@ -146,20 +134,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         live.accessibilityLabel = "播放实况照片"
         liveButton199 = live
         live.isHidden = true
-        for button in [live, favorite!] {
-            button.backgroundColor = UIColor(white: 0.15, alpha: 0.46)
-            button.layer.cornerRadius = 24
-            button.tintColor = .white
-            chrome.addSubview(button)
-        }
-        if #available(iOS 26, *) {
-            var glass = UIButton.Configuration.glass()
-            glass.image = UIImage(systemName: "livephoto", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))
-            glass.baseForegroundColor = .white
-            glass.cornerStyle = .capsule
-            live.backgroundColor = .clear
-            live.configuration = glass
-        }
+        styleChromeButton(live, symbol: "livephoto")
+        styleChromeButton(favorite, symbol: "heart")
         controls.addSubview(actions); view.addSubview(controls)
         let stripLayout = UICollectionViewFlowLayout(); stripLayout.scrollDirection = .horizontal; stripLayout.minimumLineSpacing = stripSpacing; stripLayout.itemSize = CGSize(width: stripItemWidth, height: 52)
         strip = UICollectionView(frame: .zero, collectionViewLayout: stripLayout); strip.backgroundColor = .clear; strip.dataSource = self; strip.delegate = self; strip.showsHorizontalScrollIndicator = false; strip.decelerationRate = .normal
@@ -173,6 +149,26 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         NotificationCenter.default.addObserver(self, selector: #selector(backgrounded), name: UIApplication.didEnterBackgroundNotification, object: nil)
         show(selected, count: false)
     }
+    private func styleChromeButton(_ button: UIButton, symbol: String) {
+        button.layer.cornerRadius = 24
+        button.backgroundColor = UIColor(white: 0.12, alpha: 0.52)
+        button.tintColor = .white
+        let icon = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))?
+            .withTintColor(.white, renderingMode: .alwaysOriginal)
+        if #available(iOS 15, *) {
+            var configuration = UIButton.Configuration.plain()
+            if #available(iOS 26, *) {
+                configuration = .glass()
+                button.backgroundColor = .clear
+            }
+            configuration.image = icon
+            configuration.baseForegroundColor = .white
+            configuration.cornerStyle = .capsule
+            button.configuration = configuration
+        } else { button.setImage(icon, for: .normal) }
+        chrome.addSubview(button)
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let safe = view.safeAreaInsets, width = max(1, view.bounds.width - safe.left - safe.right)
@@ -190,8 +186,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             let inset = UIEdgeInsets(top: 0, left: max(0, (width - stripItemWidth) / 2), bottom: 0, right: max(0, (width - stripItemWidth) / 2))
             if flow.sectionInset != inset { flow.sectionInset = inset }
         }
-        let stageBottom = controls.isHidden ? view.bounds.height - safe.bottom : controls.frame.minY + (photo ? 0 : 20)
-        stage.frame = CGRect(x: safe.left, y: safe.top, width: width, height: max(1, stageBottom - safe.top))
+        let stageBottom = controls.isHidden ? view.bounds.height - safe.bottom : controls.frame.minY - (photo && showStrip ? 8 : 0)
+        stage.frame = CGRect(x: safe.left, y: 0, width: width, height: max(1, stageBottom))
         if immersive { stage.frame = view.bounds }
         immersionShade.frame = view.bounds
         backdrop.frame = (storage.state.settings.viewerBackgroundAll122 ?? true) ? view.bounds : stage.frame
@@ -204,7 +200,15 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         }
         image.frame = media.bounds
         precision.frame = media.bounds; live193.frame = image.frame; playerLayer.frame = photo ? image.frame : media.bounds
-        chrome.frame = CGRect(x: 0, y: 0, width: width, height: 64)
+        chrome.frame = CGRect(x: 0, y: safe.top, width: width, height: 64)
+        topFrost.isHidden = immersive
+        topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 54)
+        if topFrostMask.frame != topFrost.bounds {
+            topFrost.mask = nil
+            topFrostMask.frame = topFrost.bounds
+            topFrostGradient.frame = topFrostMask.bounds
+            topFrost.mask = topFrostMask
+        }
         moreButton193?.frame = CGRect(x: width - 60, y: 8, width: 48, height: 48)
         favorite.frame = CGRect(x: width - 118, y: 8, width: 48, height: 48)
         liveButton199?.frame = CGRect(x: width - 176, y: 8, width: 48, height: 48)
@@ -317,7 +321,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         guard displayedFavorite != liked else { return }
         displayedFavorite = liked
         if #available(iOS 13, *) {
-            let icon = UIImage(systemName: liked ? "heart.fill" : "heart")?.withTintColor(liked ? .systemRed : .white, renderingMode: .alwaysOriginal)
+            let icon = UIImage(systemName: liked ? "heart.fill" : "heart", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))?.withTintColor(liked ? .systemRed : .white, renderingMode: .alwaysOriginal)
             favorite.setImage(icon, for: .normal)
             if #available(iOS 15, *), var configuration = favorite.configuration {
                 configuration.image = icon
@@ -484,142 +488,38 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private func updateNativeMenu193() {
         guard let button = moreButton193 else { return }
         if #available(iOS 13, *) {
-            let icon = UIImage(systemName: storage.envelope.privateMode && assets[selected].encrypted != nil ? "shield" : "ellipsis")
+            let icon = UIImage(systemName: storage.envelope.privateMode && assets[selected].encrypted != nil ? "shield" : "ellipsis",
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))?.withTintColor(.white, renderingMode: .alwaysOriginal)
             if #available(iOS 15, *), var style = button.configuration { style.image = icon; button.configuration = style } else { button.setImage(icon, for: .normal) }
         }
+        if #available(iOS 14, *) {
+            var entries: [UIMenuElement] = []
+            if assets[selected].native != nil && !storage.envelope.privateMode && addPrivate199 != nil {
+                entries.append(UIAction(title: "加入 Private", image: UIImage(systemName: "lock.shield")) { [weak self] _ in self?.addToPrivate199() })
+            }
+            if assets[selected].encrypted != nil { entries.append(UIAction(title: "移出到系统相册", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.restorePrivate193() }) }
+            if assets[selected].native != nil && storage.envelope.privateMode { entries.append(UIAction(title: "转入私密相册并删除系统原片", image: UIImage(systemName: "lock.shield")) { [weak self] _ in self?.movePrivate193() }) }
+            entries.append(UIAction(title: "下滑退出查看器", image: UIImage(systemName: "arrow.down"), state: (storage.state.settings.swipeDismiss199 ?? true) ? .on : .off) { [weak self] _ in
+                guard let self = self else { return }
+                self.storage.update { $0.settings.swipeDismiss199 = !($0.settings.swipeDismiss199 ?? true) }
+                try? self.storage.save(); self.updateNativeMenu193()
+            })
+            entries.append(UIAction(title: "显示／隐藏控制栏", image: UIImage(systemName: "rectangle.expand.vertical")) { [weak self] _ in self?.toggleControls() })
+            if assets[selected].mediaType == .video, storage.state.records[assets[selected].localIdentifier]?.mark != nil { entries.append(UIAction(title: "跳转标点", image: UIImage(systemName: "bookmark")) { [weak self] _ in self?.jumpToMark() }) }
+            entries.append(UIAction(title: assets[selected].encrypted == nil ? "删除系统原片" : "删除加密项目", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.deleteOriginal() })
+            button.removeTarget(self, action: #selector(menu), for: .touchUpInside)
+            button.menu = UIMenu(children: entries); button.showsMenuAsPrimaryAction = true
+        }
     }
-
     @objc private func menu() {
-        guard !closing199, !paging, assets.indices.contains(selected), let anchor = moreButton193 else { return }
-        if viewerMenu != nil { dismissViewerMenu(); return }
-        let asset = assets[selected]
-        var entries: [(String, String, Bool, () -> Void)] = []
-        if asset.native != nil && !storage.envelope.privateMode && addPrivate199 != nil {
-            entries.append(("加入 Private", "lock.shield", false, { [weak self] in self?.addToPrivate199() }))
-        }
-        if asset.encrypted != nil {
-            entries.append(("移出到系统相册", "square.and.arrow.up", false, { [weak self] in self?.restorePrivate193() }))
-        }
-        if asset.native != nil && storage.envelope.privateMode {
-            entries.append(("转入私密相册并删除系统原片", "lock.shield", false, { [weak self] in self?.movePrivate193() }))
-        }
-        let swipeEnabled = storage.state.settings.swipeDismiss199 ?? true
-        entries.append(("下滑退出查看器", swipeEnabled ? "checkmark" : "arrow.down", false, { [weak self] in
-            self?.storage.update { $0.settings.swipeDismiss199 = !swipeEnabled }
-            try? self?.storage.save()
-        }))
-        entries.append(("显示／隐藏控制栏", "rectangle.expand.vertical", false, { [weak self] in self?.toggleControls() }))
-        if asset.mediaType == .video, storage.state.records[asset.localIdentifier]?.mark != nil {
-            entries.append(("跳转标点", "bookmark", false, { [weak self] in self?.jumpToMark() }))
-        }
-        entries.append((asset.encrypted == nil ? "删除系统原片" : "删除加密项目", "trash", true, { [weak self] in self?.deleteOriginal() }))
-
-        let overlay = ViewerMenuOverlay(frame: view.bounds)
-        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        overlay.accessibilityViewIsModal = true
-        overlay.onEscape = { [weak self] in self?.dismissViewerMenu() }
-        let outside = UIControl(frame: overlay.bounds)
-        outside.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        outside.addTarget(self, action: #selector(closeViewerMenu), for: .touchUpInside)
-        outside.accessibilityLabel = "关闭更多选项"
-        outside.isAccessibilityElement = true
-        overlay.addSubview(outside)
-
-        let card = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterialDark))
-        card.layer.cornerRadius = 24
-        card.clipsToBounds = true
-        let safe = view.bounds.inset(by: view.safeAreaInsets).insetBy(dx: 12, dy: 6)
-        let origin = anchor.convert(anchor.bounds, to: view)
-        let width = max(24, min(310, safe.width))
-        let rowHeight = max(48, ceil(UIFont.preferredFont(forTextStyle: .body).lineHeight * 2) + 8)
-        let contentHeight = CGFloat(entries.count) * rowHeight
-        let top = max(safe.minY, origin.maxY + 6)
-        let height = max(1, min(contentHeight + 12, safe.maxY - top))
-        card.frame = CGRect(x: max(safe.minX, min(origin.maxX - width, safe.maxX - width)), y: top,
-                            width: width, height: height)
-        let scroll = UIScrollView(frame: card.bounds.insetBy(dx: 6, dy: 6))
-        let stack = UIStackView(frame: CGRect(x: 0, y: 0, width: scroll.bounds.width, height: contentHeight))
-        stack.axis = .vertical
-        stack.distribution = .fillEqually
-        for (title, symbol, destructive, handler) in entries {
-            let item = UIButton(type: .system)
-            item.contentHorizontalAlignment = .leading
-            var style = UIButton.Configuration.plain()
-            style.title = title
-            style.image = UIImage(systemName: symbol)
-            style.imagePadding = 12
-            style.baseForegroundColor = destructive ? .systemRed : .white
-            item.configuration = style
-            item.addAction(UIAction { [weak self] _ in self?.dismissViewerMenu(action: handler) }, for: .touchUpInside)
-            stack.addArrangedSubview(item)
-        }
-        scroll.addSubview(stack)
-        scroll.contentSize = stack.bounds.size
-        card.contentView.addSubview(scroll)
-        overlay.addSubview(card)
-        view.addSubview(overlay)
-        viewerMenu = overlay
-        viewerMenuCard = card
-        viewerMenuProgress = 0
-        animateViewerMenu(opening: true)
-    }
-
-    @objc private func closeViewerMenu() { dismissViewerMenu() }
-
-    private func dismissViewerMenu(action: (() -> Void)? = nil) {
-        guard viewerMenu != nil, viewerMenuOpening else { return }
-        viewerMenuAction = action
-        animateViewerMenu(opening: false)
-    }
-
-    private func animateViewerMenu(opening: Bool) {
-        viewerMenuPulse?.invalidate()
-        viewerMenuOpening = opening
-        viewerMenuFrom = viewerMenuProgress
-        viewerMenuStart = CACurrentMediaTime()
-        if storage.state.settings.reducedMotion || UIAccessibility.isReduceMotionEnabled {
-            finishViewerMenu()
-            return
-        }
-        drawViewerMenu(viewerMenuProgress)
-        let link = CADisplayLink(target: self, selector: #selector(tickViewerMenu(_:)))
-        let maximum = Float(view.window?.screen.maximumFramesPerSecond ?? 60)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, maximum), maximum: maximum, preferred: maximum)
-        viewerMenuPulse = link
-        link.add(to: .main, forMode: .common)
-    }
-
-    @objc private func tickViewerMenu(_ link: CADisplayLink) {
-        let fraction = min(1, max(0, (link.targetTimestamp - viewerMenuStart) / (viewerMenuOpening ? 0.25 : 0.17)))
-        let eased = CGFloat(1 - pow(1 - fraction, viewerMenuOpening ? 3 : 2))
-        let target: CGFloat = viewerMenuOpening ? 1 : 0
-        drawViewerMenu(viewerMenuFrom + (target - viewerMenuFrom) * eased)
-        if fraction >= 1 { finishViewerMenu() }
-    }
-
-    private func drawViewerMenu(_ progress: CGFloat) {
-        viewerMenuProgress = progress
-        viewerMenuCard?.alpha = progress
-        let scale = 0.89 + 0.11 * progress
-        viewerMenuCard?.transform = CGAffineTransform(translationX: (1 - progress) * 10, y: (progress - 1) * 9)
-            .scaledBy(x: scale, y: scale)
-    }
-
-    private func finishViewerMenu() {
-        viewerMenuPulse?.invalidate()
-        viewerMenuPulse = nil
-        if viewerMenuOpening {
-            drawViewerMenu(1)
-            UIAccessibility.post(notification: .screenChanged, argument: viewerMenuCard)
-        } else {
-            viewerMenu?.removeFromSuperview()
-            viewerMenu = nil
-            viewerMenuCard = nil
-            let action = viewerMenuAction
-            viewerMenuAction = nil
-            if let action { action() }
-            else { UIAccessibility.post(notification: .layoutChanged, argument: moreButton193) }
-        }
+        let alert = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        if assets[selected].native != nil && !storage.envelope.privateMode && addPrivate199 != nil { alert.addAction(UIAlertAction(title: "加入 Private", style: .default) { [weak self] _ in self?.addToPrivate199() }) }
+        if assets[selected].encrypted != nil { alert.addAction(UIAlertAction(title: "移出到系统相册", style: .default) { [weak self] _ in self?.restorePrivate193() }) }
+        if assets[selected].native != nil && storage.envelope.privateMode { alert.addAction(UIAlertAction(title: "转入私密相册并删除系统原片", style: .default) { [weak self] _ in self?.movePrivate193() }) }
+        if let mark = storage.state.records[assets[selected].localIdentifier]?.mark { alert.addAction(UIAlertAction(title: Strings.text("跳转标点", "Jump to bookmark", "マークへ移動", "跳轉標點") + " · " + time(mark), style: .default) { [weak self] _ in guard let self = self else { return }; self.timeline.value = Float(mark); self.beginSeek(); self.changeSeek(); self.endSeek() }) }
+        alert.addAction(UIAlertAction(title: Strings.text("显示 / 隐藏控制栏", "Show / hide controls", "操作バーを表示 / 非表示", "顯示 / 隱藏控制列"), style: .default) { [weak self] _ in self?.toggleControls() })
+        alert.addAction(UIAlertAction(title: Strings.text("删除本地原片…", "Delete original…", "元ファイルを削除…", "刪除本地原片…"), style: .destructive) { [weak self] _ in self?.deleteOriginal() })
+        alert.addAction(UIAlertAction(title: Strings.cancel, style: .cancel)); anchor(alert); present(alert, animated: true)
     }
     private func deleteOriginal() {
         guard assets.indices.contains(selected) else { return }
@@ -820,7 +720,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         ghost.contentMode = .scaleAspectFill; ghost.clipsToBounds = true
         ghost.frame = stage.convert(frame, from: view); ghost.layer.cornerRadius = 10
         ghost.isUserInteractionEnabled = false
-        stage.insertSubview(ghost, belowSubview: chrome)
+        stage.insertSubview(ghost, belowSubview: topFrost)
         return ghost
     }
     override func viewDidAppear(_ animated: Bool) {
@@ -839,20 +739,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             self.controls.alpha = 1
         }) { _ in self.media.alpha = 1; ghost.removeFromSuperview() }
     }
-    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
-        super.viewWillTransition(to: size, with: coordinator)
-        discardViewerMenu()
-    }
-
-    private func discardViewerMenu() {
-        guard viewerMenu != nil else { return }
-        viewerMenuOpening = false
-        viewerMenuAction = nil
-        finishViewerMenu()
-    }
-
     @objc private func close() {
-        discardViewerMenu()
         guard !closing199 else { return }; closing199 = true
         stripCommit?.cancel()
         let photo = image.image ?? openingImage199
@@ -860,13 +747,24 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         let target = assets.indices.contains(selected) ? returnFrame199?(assets[selected].localIdentifier, view) : nil
         generation += 1; stopPlayer(); repository.manager.cancelImageRequest(request)
         if let photo = photo, let target = target, !start.isEmpty, !storage.state.settings.reducedMotion {
-            let ghost = ghost199(photo, at: start)
-            ghost.layer.cornerRadius = 0; media.alpha = 0
-            UIView.animate(withDuration: 0.31, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0, options: [.beginFromCurrentState], animations: {
-                ghost.frame = self.stage.convert(target, from: self.view); ghost.layer.cornerRadius = 6
-                self.backdrop.alpha = 0; self.view.backgroundColor = .clear
-                self.chrome.alpha = 0; self.controls.alpha = 0
-            }) { _ in self.dismiss(animated: false) }
+            let ghost = UIImageView(image: photo)
+            ghost.contentMode = .scaleAspectFill
+            ghost.clipsToBounds = true
+            ghost.isUserInteractionEnabled = false
+            guard let host = returnImageHost?(ghost) else {
+                try? storage.save()
+                dismiss(animated: false)
+                return
+            }
+            ghost.frame = view.convert(start, to: host)
+            let end = view.convert(target, to: host)
+            view.isUserInteractionEnabled = false
+            dismiss(animated: false) {
+                UIView.animate(withDuration: 0.31, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
+                    ghost.frame = end
+                    ghost.layer.cornerRadius = 6
+                } completion: { _ in ghost.removeFromSuperview() }
+            }
         } else { dismiss(animated: false) }
         let storage = storage
         DispatchQueue.global(qos: .utility).async { try? storage.save() }
@@ -1096,14 +994,6 @@ final class FineTimeline122: UISlider {
         let secondsPerPoint = precision ? 1 / (max(1, framesPerSecond()) * max(1, finePixels)) : Double(maximumValue - minimumValue) / Double(max(1, trackRect(forBounds: bounds).width))
         raw = max(Double(minimumValue), min(Double(maximumValue), raw + delta * secondsPerPoint)); previous = point
         value = Float(GalleryRules122.quantize(raw, duration: Double(maximumValue), fps: framesPerSecond())); sendActions(for: .valueChanged)
-        return true
-    }
-}
-
-private final class ViewerMenuOverlay: UIView {
-    var onEscape: (() -> Void)?
-    override func accessibilityPerformEscape() -> Bool {
-        onEscape?()
         return true
     }
 }
