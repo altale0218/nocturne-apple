@@ -9,8 +9,14 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     let repository: PhotoRepository, storage: SecureStorage, clock: SessionClock
     let layout = GalleryLayout(), background = FlowBackground(), panel = PreparationPanel()
     private(set) var collection: UICollectionView!
-    private let toolbar = UIStackView(), titleLabel = UILabel()
-    private let toolbarGlass193 = NativeGlass193()
+    private let titleLabel = UILabel()
+    private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
+    private let statusMask = UIView()
+    private let frostGradient = CAGradientLayer()
+    private let statusTint = CAGradientLayer()
+    private lazy var navButton = Theme.button("line.3.horizontal", target: self, action: #selector(navigate))
+    private lazy var moreButton = Theme.button("ellipsis", target: self, action: #selector(chooseMode))
+    private lazy var selectionMore = Theme.button("ellipsis", target: self, action: #selector(synchronize))
     private let foreground = UIView()
     private weak var drawerDismissControl: UIControl?
     private var shown: [MediaAsset193] = []
@@ -106,19 +112,29 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         scrollDate.isHidden = true
         foreground.addSubview(scrollRail)
         foreground.addSubview(scrollDate)
-        toolbar.axis = .horizontal; toolbar.alignment = .center; toolbar.spacing = 8; toolbar.distribution = .fill
-        let nav = Theme.button("line.3.horizontal", target: self, action: #selector(navigate)); nav.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        toolbar.addArrangedSubview(nav)
-        titleLabel.font = .systemFont(ofSize: 20, weight: .semibold); titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal); toolbar.addArrangedSubview(titleLabel)
-        let mode = Theme.button("ellipsis", target: self, action: #selector(chooseMode)); mode.widthAnchor.constraint(equalToConstant: 44).isActive = true; toolbar.addArrangedSubview(mode)
-        let sync = Theme.button("ellipsis", target: self, action: #selector(synchronize)); sync.widthAnchor.constraint(equalToConstant: 44).isActive = true; toolbar.addArrangedSubview(sync)
-        for button in [mode, sync] {
-            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
-            button.layer.cornerRadius = 22
-            button.clipsToBounds = true
+        statusFrost.isUserInteractionEnabled = false
+        statusMask.layer.addSublayer(frostGradient)
+        frostGradient.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.black.withAlphaComponent(0.52).cgColor, UIColor.clear.cgColor]
+        frostGradient.locations = [0, 0.23, 0.70, 1]
+        foreground.addSubview(statusFrost)
+        foreground.layer.insertSublayer(statusTint, above: statusFrost.layer)
+        titleLabel.font = .systemFont(ofSize: 34, weight: .bold)
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = 0.65
+        titleLabel.accessibilityTraits.insert(.header)
+        foreground.addSubview(titleLabel)
+        for button in [navButton, moreButton, selectionMore] {
+            button.layer.cornerRadius = 24
+            if #available(iOS 15, *) {
+                var configuration = UIButton.Configuration.plain()
+                if #available(iOS 26, *) { configuration = .glass() }
+                configuration.image = button.image(for: .normal)
+                configuration.cornerStyle = .capsule
+                button.configuration = configuration
+            }
+            foreground.addSubview(button)
         }
-        toolbarGlass193.contentView.addSubview(toolbar); foreground.addSubview(toolbarGlass193); foreground.addSubview(panel)
-        if #available(iOS 15, *) { for case let button as UIButton in toolbar.arrangedSubviews { var plain = UIButton.Configuration.plain(); plain.image = button.image(for: .normal); plain.cornerStyle = .capsule; button.configuration = plain } }
+        foreground.addSubview(panel)
         repository.changed = { [weak self] in self?.reload() }
         repository.progress = { [weak self] value, message in self?.panel.update(value, message: message) }
         applyTheme(); reload()
@@ -131,16 +147,36 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         foreground.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         background.frame = view.bounds
         let safe = view.safeAreaInsets
-        toolbarGlass193.frame = CGRect(x: safe.left + 12, y: safe.top + 4, width: max(1, view.bounds.width - safe.left - safe.right - 24), height: 60)
-        toolbar.frame = toolbarGlass193.contentView.bounds.insetBy(dx: 8, dy: 4)
+        let headerBottom = safe.top + 72
+        let right = view.bounds.width - safe.right - 16
+        let titleLeft = safe.left + 20
+        let actionTop = safe.top + 8
+        moreButton.frame = CGRect(x: right - 48, y: actionTop, width: 48, height: 48)
+        selectionMore.frame = moreButton.frame.offsetBy(dx: -56, dy: 0)
+        navButton.frame = CGRect(x: titleLeft, y: view.bounds.height - safe.bottom - 60, width: 48, height: 48)
+        let titleRight = selecting193 ? selectionMore.frame.minX : moreButton.frame.minX
+        titleLabel.frame = CGRect(x: titleLeft, y: actionTop, width: max(1, titleRight - titleLeft - 10), height: 48)
+        let frostBounds = CGRect(x: 0, y: 0, width: view.bounds.width, height: headerBottom + 10)
+        statusFrost.frame = frostBounds
+        let resizedFrost = statusMask.frame != statusFrost.bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if resizedFrost {
+            statusFrost.mask = nil
+            statusMask.frame = statusFrost.bounds
+            frostGradient.frame = statusMask.bounds
+            statusFrost.mask = statusMask
+        }
+        statusTint.frame = frostBounds
+        CATransaction.commit()
         let previousTop = collection.contentInset.top, atTop = collection.contentOffset.y <= -collection.contentInset.top + 1
         collection.frame = CGRect(x: safe.left, y: 0, width: view.bounds.width - safe.left - safe.right, height: view.bounds.height)
-        collection.contentInset.top = toolbarGlass193.frame.maxY + 8; collection.contentInset.bottom = safe.bottom + 12
+        collection.contentInset.top = headerBottom; collection.contentInset.bottom = safe.bottom + 64
         collection.scrollIndicatorInsets = UIEdgeInsets(top: collection.contentInset.top, left: 0, bottom: safe.bottom, right: 0)
         if !placedInsets193 || atTop { collection.contentOffset.y = -collection.contentInset.top }
         else if previousTop != collection.contentInset.top { collection.contentOffset.y += previousTop - collection.contentInset.top }
         placedInsets193 = true
-        let railTop = toolbarGlass193.frame.maxY + 12
+        let railTop = headerBottom + 12
         scrollRail.frame = CGRect(x: view.bounds.width - safe.right - 34, y: railTop, width: 34,
                                   height: max(0, view.bounds.height - safe.bottom - railTop - 12))
         updateScrollRail193()
@@ -171,6 +207,14 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     }
     func applyTheme() {
         view.backgroundColor = Theme.background(dark); titleLabel.textColor = Theme.text(dark)
+        let base = Theme.background(dark)
+        statusTint.colors = [base.withAlphaComponent(0.68).cgColor, base.withAlphaComponent(0.46).cgColor, base.withAlphaComponent(0).cgColor]
+        statusTint.locations = [0, 0.50, 1]
+        for button in [navButton, moreButton, selectionMore] {
+            button.tintColor = Theme.text(dark)
+            if #available(iOS 26, *) { button.backgroundColor = .clear }
+            else { button.backgroundColor = base.withAlphaComponent(0.68) }
+        }
         foreground.backgroundColor = Theme.background(dark)
         if storage.state.settings.mode.rawValue > 1 { storage.update { $0.settings.mode = .galaxy }; try? storage.save() }
         let p = storage.state.settings; layout.square = p.squareTiles && p.mode == .tiles; layout.mode = p.mode; layout.sizePreset = p.sizePreset; layout.names = false
@@ -229,7 +273,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
         layout.dayStarts = days
         layout.ratios = shown.map { CGFloat(max(1, $0.pixelWidth)) / CGFloat(max(1, $0.pixelHeight)) }
-        titleLabel.text = ["all": Strings.all, "photos": Strings.photos, "videos": Strings.videos, "favorite": Strings.text("喜爱", "Favorites", "お気に入り", "喜愛"), "star": Strings.text("排行榜", "Ranking", "ランキング", "排行榜")][filter]
+        titleLabel.text = ["all": Strings.text("图库", "Library", "ライブラリ", "圖庫"), "photos": Strings.photos, "videos": Strings.videos, "favorite": Strings.text("喜爱", "Favorites", "お気に入り", "喜愛"), "star": Strings.text("排行榜", "Ranking", "ランキング", "排行榜")][filter]
         selected193.formIntersection(Set(shown.map(\.localIdentifier)))
         collection.reloadData(); selectionHeader193(); updatePreviews()
     }
@@ -944,15 +988,27 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     }
     private func selectionHeader193() {
         if selecting193 { titleLabel.text = "已选 \(selected193.count)" }
-        let symbols = selecting193 ? [0: "xmark", 2: "checkmark.circle", 3: "ellipsis"] : [0: "line.3.horizontal", 2: "ellipsis", 3: "ellipsis"]
-        toolbar.arrangedSubviews[3].isHidden = !selecting193
-        for (index, symbol) in symbols {
-            guard let button = toolbar.arrangedSubviews[index] as? UIButton else { continue }; button.isEnabled = !deleting193
-            if #available(iOS 13, *) { let image = UIImage(systemName: symbol); button.setImage(image, for: .normal); if #available(iOS 15, *), var config = button.configuration { config.image = image; button.configuration = config } }
-            else { button.setTitle(selecting193 ? (index == 0 ? "×" : index == 2 ? "✓" : "•••") : (index == 0 ? "☰" : index == 2 ? "▦" : "↻"), for: .normal) }
+        selectionMore.isHidden = !selecting193
+        navButton.accessibilityLabel = selecting193 ? "退出多选" : "导航菜单"
+        moreButton.accessibilityLabel = selecting193 ? "切换全选" : "更多选项"
+        selectionMore.accessibilityLabel = "管理所选项目"
+        for (button, symbol) in [(navButton, selecting193 ? "xmark" : "line.3.horizontal"),
+                                 (moreButton, selecting193 ? "checkmark.circle" : "ellipsis"), (selectionMore, "ellipsis")] {
+            button.isEnabled = !deleting193
+            guard #available(iOS 13, *) else {
+                button.setTitle(button === navButton ? (selecting193 ? "×" : "☰") : "•••", for: .normal)
+                continue
+            }
+            let image = UIImage(systemName: symbol)
+            button.setImage(image, for: .normal)
+            if #available(iOS 15, *), var config = button.configuration {
+                config.image = image
+                button.configuration = config
+            }
         }
-        if #available(iOS 15, *), let menuButton = toolbar.arrangedSubviews[2] as? UIButton {
-            menuButton.accessibilityLabel = selecting193 ? "切换全选" : "排布与显示"
+        view.setNeedsLayout()
+        if #available(iOS 15, *) {
+            let menuButton = moreButton
             if selecting193 {
                 menuButton.menu = nil; menuButton.showsMenuAsPrimaryAction = false
                 menuButton.addTarget(self, action: #selector(chooseMode), for: .touchUpInside)
@@ -1084,7 +1140,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let alert = UIAlertController(title: "操作未全部完成", message: mediaFailure193(error), preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好", style: .default)); present(alert, animated: true)
     }
-    private func anchor(_ alert: UIAlertController) { alert.popoverPresentationController?.sourceView = toolbar; alert.popoverPresentationController?.sourceRect = toolbar.bounds }
+    private func anchor(_ alert: UIAlertController) { alert.popoverPresentationController?.sourceView = moreButton; alert.popoverPresentationController?.sourceRect = moreButton.bounds }
     @objc private func synchronize() { if storage.envelope.privateMode && !selecting193 { repository.synchronize(); return }; if selecting193 { selectionMenu193(); return }; repository.requestAccess { [weak self] allowed in if allowed { self?.repository.synchronize() } else { self?.permissionNotice() } } }
     private func permissionNotice() { let alert = UIAlertController(title: Strings.photos, message: Strings.text("请在系统设置中允许读取照片。仅保存在 iCloud 的原片不会联网下载。", "Allow Photos access in Settings. iCloud-only originals are never downloaded by Nocturne.", "設定で写真へのアクセスを許可してください。iCloud のみの元ファイルはダウンロードしません。", "請在系統設定允許讀取照片。不會下載僅存在 iCloud 的原片。"), preferredStyle: .alert); alert.addAction(UIAlertAction(title: "OK", style: .default)); present(alert, animated: true) }
     @objc private func enteredForeground() { if presentedViewController == nil && view.window != nil { galleryVisible = true; startMotion(); updatePreviews() } }
