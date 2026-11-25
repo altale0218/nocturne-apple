@@ -57,8 +57,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private var immersive = false
     private let immersionShade = UIView()
     private let topFrost = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
-    private let topFrostMask = UIView()
-    private let topFrostGradient = CAGradientLayer()
+    private var openingMore = false
+    private var unzoomedMediaInsets = UIEdgeInsets.zero
     private var stripCommit: DispatchWorkItem?
     private var stripPreview = false
     private var lastStripFling: CFTimeInterval = 0
@@ -91,15 +91,19 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         zoom.addSubview(media); image.contentMode = .scaleAspectFit; precision.contentMode = .scaleAspectFit; precision.isHidden = true
         media.addSubview(image); media.layer.addSublayer(playerLayer); playerLayer.videoGravity = .resizeAspect; media.addSubview(precision); live193.contentMode = .scaleAspectFit; live193.alpha = 0; live193.isUserInteractionEnabled = false; media.addSubview(live193)
         stage.addSubview(zoom); view.addSubview(stage)
-        let back = Theme.button("chevron.left", target: self, action: #selector(close)), more = Theme.button("ellipsis", target: self, action: #selector(menu))
+        let back = Theme.button("chevron.left", target: self, action: #selector(close))
+        let more = NativeMoreButton(type: .system)
+        more.addTarget(self, action: #selector(menu), for: .touchUpInside)
+        more.onOpeningChanged = { [weak self] opening in self?.openingMore = opening }
         moreButton193 = more
         back.frame = CGRect(x: 12, y: 8, width: 48, height: 48); more.autoresizingMask = [.flexibleLeftMargin]; more.frame = CGRect(x: 260, y: 8, width: 48, height: 48)
         back.accessibilityLabel = "返回图库"
         more.accessibilityLabel = "更多查看器选项"
         topFrost.isUserInteractionEnabled = false
-        topFrostGradient.colors = [UIColor.black.cgColor, UIColor.black.withAlphaComponent(0.75).cgColor, UIColor.clear.cgColor]
-        topFrostGradient.locations = [0, 0.57, 1]
-        topFrostMask.layer.addSublayer(topFrostGradient)
+        pagePoster.contentMode = .scaleAspectFit
+        pagePoster.isHidden = true
+        pagePoster.isUserInteractionEnabled = false
+        stage.addSubview(pagePoster)
         stage.addSubview(topFrost)
         styleChromeButton(back, symbol: "chevron.left")
         styleChromeButton(more, symbol: "ellipsis")
@@ -153,12 +157,14 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         button.layer.cornerRadius = 24
         button.backgroundColor = UIColor(white: 0.12, alpha: 0.52)
         button.tintColor = .white
-        let icon = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))?
+        let iconStyle = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+        let icon = UIImage(systemName: symbol, withConfiguration: symbol == "heart" ? nil : iconStyle)?
             .withTintColor(.white, renderingMode: .alwaysOriginal)
         if #available(iOS 15, *) {
             var configuration = UIButton.Configuration.plain()
             if #available(iOS 26, *) {
                 configuration = .glass()
+                configuration.baseBackgroundColor = UIColor(white: 0.12, alpha: 0.36)
                 button.backgroundColor = .clear
             }
             configuration.image = icon
@@ -198,17 +204,15 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             media.center = CGPoint(x: zoom.bounds.width / 2, y: zoom.bounds.height / 2)
             zoom.contentSize = media.bounds.size
         }
-        image.frame = media.bounds
-        precision.frame = media.bounds; live193.frame = image.frame; playerLayer.frame = photo ? image.frame : media.bounds
-        chrome.frame = CGRect(x: 0, y: safe.top, width: width, height: 64)
-        topFrost.isHidden = immersive
-        topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 54)
-        if topFrostMask.frame != topFrost.bounds {
-            topFrost.mask = nil
-            topFrostMask.frame = topFrost.bounds
-            topFrostGradient.frame = topFrostMask.bounds
-            topFrost.mask = topFrostMask
-        }
+        unzoomedMediaInsets = UIEdgeInsets(top: min(safe.top, max(0, media.bounds.height - 1)), left: 0, bottom: 0, right: 0)
+        let visibleMediaBounds = media.bounds.inset(by: unzoomedMediaInsets)
+        image.frame = visibleMediaBounds
+        precision.frame = visibleMediaBounds
+        live193.frame = visibleMediaBounds
+        playerLayer.frame = visibleMediaBounds
+        chrome.frame = CGRect(x: immersive ? safe.left : 0, y: safe.top, width: width, height: 64)
+        topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 8)
+        applyBlurMask(to: topFrost, holdUntil: max(0, safe.top - 4))
         moreButton193?.frame = CGRect(x: width - 60, y: 8, width: 48, height: 48)
         favorite.frame = CGRect(x: width - 118, y: 8, width: 48, height: 48)
         liveButton199?.frame = CGRect(x: width - 176, y: 8, width: 48, height: 48)
@@ -275,7 +279,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                 self.frameRate = max(1, Double(item.asset.tracks(withMediaType: .video).first?.nominalFrameRate ?? 30))
                 self.timeline.maximumValue = Float(asset.duration)
                 self.periodic = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
-                    guard let self = self, !self.dragging else { return }; self.timeline.value = Float(time.seconds); self.updateFacts(); self.updatePlayIcon()
+                    guard let self = self, !self.dragging, !self.openingMore else { return }; self.timeline.value = Float(time.seconds); self.updateFacts(); self.updatePlayIcon()
                 }
                 self.ending = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in self?.updatePlayIcon() }
                 if !self.initialPreviewReady, self.storage.state.settings.openAtMarker122 ?? true, let mark = self.storage.state.records[id]?.mark {
@@ -321,16 +325,16 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         guard displayedFavorite != liked else { return }
         displayedFavorite = liked
         if #available(iOS 13, *) {
-            let icon = UIImage(systemName: liked ? "heart.fill" : "heart", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))?.withTintColor(liked ? .systemRed : .white, renderingMode: .alwaysOriginal)
-            favorite.setImage(icon, for: .normal)
+            let icon = UIImage(systemName: liked ? "heart.fill" : "heart")?
+                .withTintColor(liked ? .systemRed : .white, renderingMode: .alwaysOriginal)
             if #available(iOS 15, *), var configuration = favorite.configuration {
                 configuration.image = icon
-                configuration.baseForegroundColor = liked ? .systemRed : .white
                 favorite.configuration = configuration
+            } else {
+                favorite.setImage(icon, for: .normal)
             }
         }
         favorite.accessibilityLabel = liked ? "取消收藏" : "收藏"
-        favorite.tintColor = liked ? UIColor(red: 0.92, green: 0.12, blue: 0.20, alpha: 1) : .white
     }
     private func updatePlayIcon() {
         let playing = (player?.rate ?? 0) > 0
@@ -604,7 +608,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             media.transform = CGAffineTransform(translationX: dx * (valid ? 1 : 0.25), y: 0)
             guard valid else { clearPagePoster(); return }
             preparePagePoster(destination)
-            pagePoster.frame = zoom.frame.offsetBy(dx: dx + (dx < 0 ? width : -width), dy: 0)
+            pagePoster.frame = zoom.frame.inset(by: unzoomedMediaInsets).offsetBy(dx: dx + (dx < 0 ? width : -width), dy: 0)
             pagePoster.isHidden = false
         }
         if gesture.state == .ended || gesture.state == .cancelled {
@@ -617,12 +621,12 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             let sign: CGFloat = direction < 0 ? -1 : 1
             if commit && pagePosterIndex != destination {
                 preparePagePoster(destination)
-                pagePoster.frame = zoom.frame.offsetBy(dx: dx - sign * width, dy: 0)
+                pagePoster.frame = zoom.frame.inset(by: unzoomedMediaInsets).offsetBy(dx: dx - sign * width, dy: 0)
                 pagePoster.isHidden = false
             }
             UIView.animate(withDuration: storage.state.settings.reducedMotion ? 0 : 0.18, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
                 self.media.transform = commit ? CGAffineTransform(translationX: sign * width, y: 0) : .identity
-                self.pagePoster.frame = self.zoom.frame.offsetBy(dx: commit ? 0 : -sign * width, dy: 0)
+                self.pagePoster.frame = self.zoom.frame.inset(by: self.unzoomedMediaInsets).offsetBy(dx: commit ? 0 : -sign * width, dy: 0)
             } completion: { _ in
                 guard epoch == self.pageAnimationEpoch, !self.closing199 else { return }
                 self.finishPageSwap()
@@ -707,8 +711,9 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         guard assets.indices.contains(selected) else { return .zero }
         let item = assets[selected]
         let size = CGSize(width: max(1, item.pixelWidth), height: max(1, item.pixelHeight))
-        var rect = AVMakeRect(aspectRatio: size, insideRect: media.bounds)
-        if bottomAligned { rect.origin.y = media.bounds.maxY - rect.height }
+        let visibleBounds = media.bounds.inset(by: unzoomedMediaInsets)
+        var rect = AVMakeRect(aspectRatio: size, insideRect: visibleBounds)
+        if bottomAligned { rect.origin.y = visibleBounds.maxY - rect.height }
         return rect
     }
     private func mediaFrame199() -> CGRect {

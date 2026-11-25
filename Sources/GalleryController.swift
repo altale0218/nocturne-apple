@@ -11,11 +11,17 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private(set) var collection: UICollectionView!
     private let titleLabel = UILabel()
     private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .prominent))
-    private let statusMask = UIView()
-    private let frostGradient = CAGradientLayer()
+    private let gridViewport = UIView()
     private let statusTint = CAGradientLayer()
     private lazy var navButton = Theme.button("line.3.horizontal", target: self, action: #selector(navigate))
-    private lazy var moreButton = Theme.button("ellipsis", target: self, action: #selector(chooseMode))
+    private lazy var moreButton: UIButton = {
+        let button = NativeMoreButton(type: .system)
+        button.setImage(UIImage(systemName: "ellipsis"), for: .normal)
+        button.addTarget(self, action: #selector(chooseMode), for: .touchUpInside)
+        button.onOpeningChanged = { [weak self] opening in self?.openingMore = opening }
+        return button
+    }()
+    private var openingMore = false
     private lazy var selectionMore = Theme.button("ellipsis", target: self, action: #selector(synchronize))
     private let foreground = UIView()
     private weak var drawerDismissControl: UIControl?
@@ -87,7 +93,9 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         collection.dataSource = self; collection.delegate = self; collection.prefetchDataSource = self; collection.allowsMultipleSelection = true
         collection.register(MediaCell.self, forCellWithReuseIdentifier: MediaCell.reuse)
         collection.register(CaptureDayHeader199.self, forSupplementaryViewOfKind: GalleryLayout.dayHeader, withReuseIdentifier: GalleryLayout.dayHeader)
-        foreground.addSubview(collection)
+        gridViewport.clipsToBounds = true
+        foreground.addSubview(gridViewport)
+        gridViewport.addSubview(collection)
         scrollThumb.layer.cornerRadius = 14
         scrollThumb.clipsToBounds = true
         scrollThumb.transform = CGAffineTransform(scaleX: 0.82, y: 0.82)
@@ -113,9 +121,6 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         foreground.addSubview(scrollRail)
         foreground.addSubview(scrollDate)
         statusFrost.isUserInteractionEnabled = false
-        statusMask.layer.addSublayer(frostGradient)
-        frostGradient.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.black.withAlphaComponent(0.52).cgColor, UIColor.clear.cgColor]
-        frostGradient.locations = [0, 0.23, 0.70, 1]
         foreground.addSubview(statusFrost)
         foreground.layer.insertSublayer(statusTint, above: statusFrost.layer)
         titleLabel.font = .systemFont(ofSize: 34, weight: .bold)
@@ -156,22 +161,19 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         navButton.frame = CGRect(x: safe.left + 14, y: actionTop, width: 48, height: 48)
         let titleRight = selecting193 ? selectionMore.frame.minX : moreButton.frame.minX
         titleLabel.frame = CGRect(x: titleLeft, y: actionTop, width: max(1, titleRight - titleLeft - 10), height: 48)
-        let frostBounds = CGRect(x: 0, y: 0, width: view.bounds.width, height: headerBottom + 28)
-        statusFrost.frame = frostBounds
-        let resizedFrost = statusMask.frame != statusFrost.bounds
+        statusFrost.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: headerBottom + 22)
+        applyBlurMask(to: statusFrost, holdUntil: safe.top + 50)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if resizedFrost {
-            statusFrost.mask = nil
-            statusMask.frame = statusFrost.bounds
-            frostGradient.frame = statusMask.bounds
-            statusFrost.mask = statusMask
-        }
-        statusTint.frame = frostBounds
+        statusTint.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: safe.top + 24)
         CATransaction.commit()
         let previousTop = collection.contentInset.top, atTop = collection.contentOffset.y <= -collection.contentInset.top + 1
-        collection.frame = CGRect(x: safe.left, y: 0, width: view.bounds.width - safe.left - safe.right, height: view.bounds.height)
-        collection.contentInset.top = headerBottom; collection.contentInset.bottom = safe.bottom + 12
+        gridViewport.frame = CGRect(x: safe.left, y: safe.top,
+                                    width: max(0, view.bounds.width - safe.left - safe.right),
+                                    height: max(0, view.bounds.height - safe.top))
+        collection.frame = gridViewport.bounds
+        collection.contentInset.top = headerBottom - safe.top
+        collection.contentInset.bottom = safe.bottom + 12
         collection.scrollIndicatorInsets = UIEdgeInsets(top: collection.contentInset.top, left: 0, bottom: safe.bottom, right: 0)
         if !placedInsets193 || atTop { collection.contentOffset.y = -collection.contentInset.top }
         else if previousTop != collection.contentInset.top { collection.contentOffset.y += previousTop - collection.contentInset.top }
@@ -208,7 +210,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     func applyTheme() {
         view.backgroundColor = Theme.background(dark); titleLabel.textColor = Theme.text(dark)
         let base = Theme.background(dark)
-        statusTint.colors = [base.withAlphaComponent(0.14).cgColor, base.withAlphaComponent(0.07).cgColor, base.withAlphaComponent(0).cgColor]
+        statusTint.colors = [base.withAlphaComponent(0.065).cgColor, base.withAlphaComponent(0.025).cgColor, base.withAlphaComponent(0).cgColor]
         statusTint.locations = [0, 0.50, 1]
         for button in [navButton, moreButton, selectionMore] {
             button.tintColor = Theme.text(dark)
@@ -336,8 +338,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
         viewer.returnImageHost = { [weak self] ghost in
             guard let self, self.foreground.window != nil else { return nil }
-            self.foreground.insertSubview(ghost, belowSubview: self.statusFrost)
-            return self.foreground
+            self.gridViewport.addSubview(ghost)
+            return self.gridViewport
         }
         present(viewer, animated: false)
     }
@@ -510,6 +512,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     }
     private func stopMotion() { display?.invalidate(); display = nil; background.run(false) }
     @objc private func animate(_ pulse: CADisplayLink) {
+        guard !openingMore else { return }
         let p = storage.state.settings
         let now = pulse.timestamp
         if now - videoWatermarkTick >= 0.25 {
@@ -742,7 +745,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                 let controller = PrivateDuplicateList204(groups: groups, gallery: self, lease: lease)
                 let navigation = GallerySubpageNavigation(rootViewController: controller)
                 if #available(iOS 13, *) { navigation.overrideUserInterfaceStyle = self.dark ? .dark : .light }
-                self.present(navigation, animated: true)
+                self.presentSubpage(navigation)
             }
         }
     }
@@ -793,17 +796,18 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                     let controller = AppleAlbumContentsController(library: PhotoSyncLibrary(storage: self.storage),
                         storage: self.storage, album: .all, lease: lease, scanOnOpen: true)
                     let navigation = GallerySubpageNavigation(rootViewController: controller)
-                    self.present(navigation, animated: true)
+                    self.presentSubpage(navigation)
                 }
             }))
             sidebarRows193.append(("手机相册同步", "iphone.and.arrow.forward", { [weak self] in
                 guard let self = self else { return }
-                let navigation = GallerySubpageNavigation(rootViewController: AppleAlbumSyncController(storage: self.storage)); self.present(navigation, animated: true)
+                let navigation = GallerySubpageNavigation(rootViewController: AppleAlbumSyncController(storage: self.storage))
+                self.presentSubpage(navigation)
             }))
             #endif
             sidebarRows193.append(("软件更新", "arrow.down.circle", { [weak self] in
                 let navigation = GallerySubpageNavigation(rootViewController: AppleUpdateController())
-                self?.present(navigation, animated: true)
+                self?.presentSubpage(navigation)
             }))
         }
         sidebarRows193.append(("浏览器", "globe", { [weak self] in self?.openBrowser() }))
@@ -851,7 +855,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 7),
             scroll.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -8),
             settings.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -18),
             settings.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
@@ -871,6 +875,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         brand.isLayoutMarginsRelativeArrangement = true
         brand.layoutMargins.left = 12
         stack.addArrangedSubview(brand)
+        stack.setCustomSpacing(16, after: brand)
         for (index, row) in sidebarRows193.dropLast().enumerated() {
             let button = UIButton(type: .system)
             button.tag = index
@@ -940,7 +945,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         guard sidebarRows193.indices.contains(sender.tag) else { return }
         let row = sidebarRows193[sender.tag]
         switch row.1 {
-        case "gearshape", "iphone.and.arrow.forward", "square.on.square", "lock.shield": row.2()
+        case "gearshape", "iphone.and.arrow.forward", "square.on.square", "lock.shield", "arrow.down.circle": row.2()
         default: closeSidebar193(row.2)
         }
     }
@@ -965,12 +970,36 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
     }
 
+    private func presentSubpage(_ navigation: GallerySubpageNavigation) {
+        guard presentedViewController == nil else { return }
+        if let overlay = sidebar193 {
+            overlay.isUserInteractionEnabled = false
+            navigation.slide.alongside = { [weak self] entering in
+                guard let self else { return }
+                self.foreground.transform = entering ? .identity : CGAffineTransform(translationX: self.drawerWidth193, y: 0)
+                self.drawerDismissControl?.alpha = entering ? 0 : 1
+            }
+            navigation.slide.finished = { [weak self, weak overlay] entering, cancelled in
+                let drawerVisible = entering == cancelled
+                overlay?.isUserInteractionEnabled = drawerVisible
+                overlay?.accessibilityElementsHidden = !drawerVisible
+                if cancelled {
+                    guard let self else { return }
+                    self.foreground.transform = drawerVisible ? CGAffineTransform(translationX: self.drawerWidth193, y: 0) : .identity
+                    self.drawerDismissControl?.alpha = drawerVisible ? 1 : 0
+                }
+            }
+            navigation.slide.reduceMotion = storage.state.settings.reducedMotion
+        }
+        present(navigation, animated: true)
+    }
+
     private func openSettings193() {
         let settings = SettingsController(storage: storage)
         settings.changed = { [weak self] in self?.applyTheme(); self?.reload() }
         settings.modeChanged = storage.envelope.privateMode ? locked : openPrivate193
         let navigation = GallerySubpageNavigation(rootViewController: settings)
-        present(navigation, animated: true)
+        presentSubpage(navigation)
         navigation.presentationController?.delegate = settings
     }
     private func openBrowser() {
@@ -1036,13 +1065,11 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             let menuButton = moreButton
             if selecting193 {
                 menuButton.menu = nil; menuButton.showsMenuAsPrimaryAction = false
-                menuButton.addTarget(self, action: #selector(chooseMode), for: .touchUpInside)
-            }
-            else if menuButton.menu == nil {
                 menuButton.removeTarget(self, action: #selector(chooseMode), for: .touchUpInside)
-                menuButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
-                    done(self?.displayMenu199() ?? [])
-                }])
+                menuButton.addTarget(self, action: #selector(chooseMode), for: .touchUpInside)
+            } else {
+                menuButton.removeTarget(self, action: #selector(chooseMode), for: .touchUpInside)
+                menuButton.menu = UIMenu(children: displayMenu199())
                 menuButton.showsMenuAsPrimaryAction = true
             }
         }
@@ -1269,9 +1296,9 @@ private final class PrivateDuplicateList204: UITableViewController {
 }
 
 
-/// Keep the drawer underneath the full-screen page throughout presentation and return.
+/// Coordinate the drawer beneath the full-screen page with its slide.
 private final class GallerySubpageNavigation: UINavigationController {
-    private let slide = GalleryPageSlide()
+    let slide = GalleryPageSlide()
     override func viewDidLoad() {
         super.viewDidLoad()
         slide.installEdge(on: self) { [weak self] in
@@ -1291,6 +1318,9 @@ final class GalleryPageSlide: NSObject, UIViewControllerTransitioningDelegate, U
     private weak var page: UIViewController?
     private var canReturn: (() -> Bool)?
     private var driver: UIPercentDrivenInteractiveTransition?
+    var alongside: ((Bool) -> Void)?
+    var finished: ((Bool, Bool) -> Void)?
+    var reduceMotion = false
 
     func configure(_ page: UIViewController) {
         page.modalPresentationStyle = .overFullScreen
@@ -1358,18 +1388,22 @@ final class GalleryPageSlide: NSObject, UIViewControllerTransitioningDelegate, U
 
     func animationController(forPresented presented: UIViewController, presenting: UIViewController,
                              source: UIViewController) -> UIViewControllerAnimatedTransitioning? {
-        SlideAnimator(entering: true)
+        SlideAnimator(entering: true, slide: self)
     }
 
     func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? {
-        SlideAnimator(entering: false)
+        SlideAnimator(entering: false, slide: self)
     }
 
     private final class SlideAnimator: NSObject, UIViewControllerAnimatedTransitioning {
         let entering: Bool
-        init(entering: Bool) { self.entering = entering }
+        private let slide: GalleryPageSlide
+        init(entering: Bool, slide: GalleryPageSlide) {
+            self.entering = entering
+            self.slide = slide
+        }
         func transitionDuration(using context: UIViewControllerContextTransitioning?) -> TimeInterval {
-            UIAccessibility.isReduceMotionEnabled && context?.isInteractive != true ? 0 : 0.26
+            (UIAccessibility.isReduceMotionEnabled || slide.reduceMotion) && context?.isInteractive != true ? 0 : 0.26
         }
         func animateTransition(using context: UIViewControllerContextTransitioning) {
             let key: UITransitionContextViewKey = entering ? .to : .from
@@ -1384,11 +1418,15 @@ final class GalleryPageSlide: NSObject, UIViewControllerTransitioningDelegate, U
             let outside = resting.offsetBy(dx: width, dy: 0)
             if entering { moving.frame = outside }
             let duration = transitionDuration(using: context)
-            let animations = { moving.frame = self.entering ? resting : outside }
+            let animations = {
+                moving.frame = self.entering ? resting : outside
+                self.slide.alongside?(self.entering)
+            }
             let completion = {
                 let cancelled = context.transitionWasCancelled
                 if (!self.entering && !cancelled) || (self.entering && cancelled) { moving.removeFromSuperview() }
                 moving.frame = resting
+                self.slide.finished?(self.entering, cancelled)
                 context.completeTransition(!cancelled)
             }
             if context.isInteractive {

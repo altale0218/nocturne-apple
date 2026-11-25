@@ -148,3 +148,42 @@ final class NativeGlass193: UIVisualEffectView {
     }
     deinit { NotificationCenter.default.removeObserver(self) }
 }
+
+/// Give UIKit an alpha image it can copy into its visual-effect backdrop.
+func applyBlurMask(to effect: UIVisualEffectView, holdUntil: CGFloat) {
+    let bounds = effect.bounds
+    guard bounds.width > 0, bounds.height > 0, effect.mask?.frame != bounds else { return }
+    let height = bounds.height
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 1, height: height), format: format).image { context in
+        let colors = [UIColor.black.cgColor, UIColor.clear.cgColor] as CFArray
+        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) else { return }
+        context.cgContext.drawLinearGradient(gradient, start: CGPoint(x: 0, y: holdUntil),
+                                             end: CGPoint(x: 0, y: height), options: [.drawsBeforeStartLocation])
+    }
+    let mask = UIImageView(frame: bounds)
+    mask.image = image
+    mask.contentMode = .scaleToFill
+    effect.mask = mask
+}
+
+final class NativeMoreButton: UIButton {
+    var onOpeningChanged: ((Bool) -> Void)?
+
+    override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                         willDisplayMenuFor configuration: UIContextMenuConfiguration,
+                                         animator: UIContextMenuInteractionAnimating?) {
+        super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+        guard let animator else { return }
+        onOpeningChanged?(true)
+        animator.addCompletion { [weak self] in self?.onOpeningChanged?(false) }
+    }
+
+    override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                         willEndFor configuration: UIContextMenuConfiguration,
+                                         animator: UIContextMenuInteractionAnimating?) {
+        super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+        onOpeningChanged?(false)
+    }
+}
