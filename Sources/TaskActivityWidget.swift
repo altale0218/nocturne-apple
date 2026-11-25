@@ -6,67 +6,102 @@ import WidgetKit
 struct NocturneTaskWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NocturneTaskAttributes.self) { context in
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 9) {
                 Label(title(context), systemImage: icon(context))
                     .font(.headline)
-                Text(summary(context)).font(.subheadline).monospacedDigit()
-                progress(context.state)
-            }.padding()
+                    .lineLimit(1)
+                taskDetails(context)
+            }
+            .padding(16)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label(title(context), systemImage: icon(context))
+                    Image(systemName: icon(context))
+                        .font(.system(size: 16, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text(title(context))
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(summary(context)).monospacedDigit()
-                        progress(context.state)
-                    }
+                    taskDetails(context)
+                        .padding(.top, 3)
                 }
             } compactLeading: {
                 Image(systemName: icon(context))
+                    .accessibilityLabel(Text(title(context)))
             } compactTrailing: {
-                if let interval = context.state.testInterval {
+                if context.isStale {
+                    Image(systemName: "ellipsis").accessibilityLabel("等待任务更新")
+                } else if let interval = context.state.testInterval {
                     Text(timerInterval: interval, countsDown: true)
                         .monospacedDigit().lineLimit(1).frame(width: 42)
+                } else if let percent = context.state.percent {
+                    Text("\(percent)%").monospacedDigit().lineLimit(1)
                 } else {
-                    Text(context.isStale ? "等待" : context.state.percent.map { "\($0)%" } ?? context.state.phase)
-                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                    Image(systemName: "ellipsis").accessibilityLabel("正在处理")
                 }
             } minimal: {
                 Image(systemName: icon(context))
+                    .accessibilityLabel(Text(title(context)))
             }
         }
     }
 
-    @ViewBuilder private func progress(_ state: NocturneTaskAttributes.ContentState) -> some View {
-        if let interval = state.testInterval {
-            ProgressView(timerInterval: interval, countsDown: false)
-        } else if let percent = state.percent {
-            ProgressView(value: Double(percent), total: 100)
+    private func taskDetails(_ context: ActivityViewContext<NocturneTaskAttributes>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(context.isStale ? "等待任务更新" : context.state.testInterval != nil ? "剩余时间" : context.state.phase)
+                    .lineLimit(1)
+                    .layoutPriority(0)
+                Spacer(minLength: 0)
+                if !context.isStale, let interval = context.state.testInterval {
+                    Text(timerInterval: interval, countsDown: true)
+                        .frame(width: 48, alignment: .trailing)
+                } else if !context.isStale, let metric = metric(context.state) {
+                    Text(metric).minimumScaleFactor(0.8).layoutPriority(1)
+                }
+            }
+            .font(.caption)
+            .monospacedDigit()
+            .lineLimit(1)
+            if let interval = context.state.testInterval {
+                ProgressView(timerInterval: interval, countsDown: false).labelsHidden()
+            } else if let percent = context.state.percent {
+                ProgressView(value: Double(percent), total: 100)
+            }
         }
     }
 
     private func icon(_ context: ActivityViewContext<NocturneTaskAttributes>) -> String {
-        if context.attributes.kind == .test { return "timer" }
-        if context.attributes.kind == .duplicateReview { return "square.on.square" }
-        return context.attributes.kind == .sync ? "arrow.left.arrow.right" : "photo.on.rectangle"
+        switch context.attributes.kind {
+        case .test: return "timer"
+        case .duplicateReview: return "square.on.square"
+        case .sync: return "arrow.left.arrow.right"
+        case .cache: return "photo.on.rectangle"
+        }
     }
 
     private func title(_ context: ActivityViewContext<NocturneTaskAttributes>) -> String {
-        if context.attributes.kind == .test { return "灵动岛测试" }
-        if context.attributes.kind == .duplicateReview { return "重复与相似项目" }
-        return context.attributes.kind == .sync ? "图库同步" : "缩略图准备"
+        switch context.attributes.kind {
+        case .test: return "灵动岛测试"
+        case .duplicateReview: return "重复检查"
+        case .sync: return "图库同步"
+        case .cache: return "缩略图准备"
+        }
     }
 
-    private func summary(_ context: ActivityViewContext<NocturneTaskAttributes>) -> String {
-        if context.attributes.kind == .test { return "20 秒测试" }
-        if context.isStale { return "等待任务更新" }
-        var values = [context.state.phase]
-        if let done = context.state.done, let total = context.state.total { values.append("\(bytes(done))/\(bytes(total))") }
-        if let done = context.state.itemsDone, let total = context.state.itemsTotal { values.append("\(done)/\(total) 项") }
-        if let rate = context.state.bytesPerSecond { values.append(bytes(rate) + "/s") }
-        return values.joined(separator: " · ")
+    private func metric(_ state: NocturneTaskAttributes.ContentState) -> String? {
+        if let done = state.done, let total = state.total, total > 0 {
+            return "\(bytes(done)) / \(bytes(total))"
+        }
+        if let done = state.itemsDone, let total = state.itemsTotal, total > 0 {
+            return "\(done)/\(total) 项"
+        }
+        return state.percent.map { "\($0)%" }
     }
 
     private func bytes(_ count: Int64) -> String {

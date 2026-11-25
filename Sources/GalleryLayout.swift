@@ -121,9 +121,9 @@ final class MediaCell: UICollectionViewCell {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func selection193(active: Bool, selected: Bool) {
         selectionBadge193.isHidden = !active; selectionBadge193.text = selected ? "✓" : ""
-        selectionBadge193.backgroundColor = selected ? Theme.blue : UIColor(white: 0.1, alpha: 0.42)
+        selectionBadge193.backgroundColor = selected ? tintColor : UIColor(white: 0.1, alpha: 0.42)
         selectionBadge193.layer.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor; selectionBadge193.layer.borderWidth = 1.5
-        contentView.layer.borderWidth = active && selected ? 2 : 0; contentView.layer.borderColor = Theme.blue.cgColor
+        contentView.layer.borderWidth = active && selected ? 2 : 0; contentView.layer.borderColor = tintColor.cgColor
     }
     override func layoutSubviews() {
         super.layoutSubviews()

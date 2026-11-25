@@ -15,7 +15,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private var moving193 = false
     private var privateLive193: AVPlayer?
     private var privateLiveObservation193: NSKeyValueObservation?
-    private let stage = UIView(), backdrop = UIImageView(), blur = UIVisualEffectView(effect: UIBlurEffect(style: .light))
+    private let stage = UIView()
     private let zoom = UIScrollView(), media = UIView(), image = UIImageView(), precision = UIImageView(), playerLayer = AVPlayerLayer()
     private let chrome = UIView(), controls = UIView(), actions = UIStackView(), timeline = FineTimeline122(), facts = UILabel()
     private var strip: UICollectionView!, play: UIButton!, favorite: UIButton!
@@ -46,7 +46,6 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private var pagePosterIndex: Int?
     private var pagePosterRequest = PHInvalidImageRequestID
     private var pendingPage: Int?
-    private var backdropWork: DispatchWorkItem?
     private weak var liveButton199: UIButton?
     private var liveAvailable199: Bool?
     private var stripCarry199: CGFloat = 0
@@ -56,12 +55,11 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private var closing199 = false
     private var immersive = false
     private let immersionShade = UIView()
-    private let topFrost = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
+    private let topFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
     private var openingMore = false
     private var selectedScreenRequest = PHInvalidImageRequestID
     private var selectedOriginalWork: DispatchWorkItem?
     private var stripRequests: [ObjectIdentifier: PHImageRequestID] = [:]
-    private let stripBlurQueue = DispatchQueue(label: "com.nocturne.viewer-backdrop", qos: .userInitiated)
     private var unzoomedMediaInsets = UIEdgeInsets.zero
     private var stripCommit: DispatchWorkItem?
     private var stripPreview = false
@@ -85,10 +83,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(white: 0.36, alpha: 1)
+        view.backgroundColor = UIColor(white: 0.12, alpha: 1)
         modalPresentationCapturesStatusBarAppearance = true
-        backdrop.contentMode = .scaleAspectFill; backdrop.clipsToBounds = true; backdrop.alpha = 0.85
-        view.addSubview(backdrop); blur.isHidden = true
         immersionShade.backgroundColor = .black; immersionShade.alpha = 0; immersionShade.isUserInteractionEnabled = false
         view.addSubview(immersionShade)
         zoom.contentInsetAdjustmentBehavior = .never; zoom.minimumZoomScale = 1; zoom.maximumZoomScale = 8; zoom.delegate = self; zoom.showsHorizontalScrollIndicator = false; zoom.showsVerticalScrollIndicator = false
@@ -118,7 +114,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         timeline.framesPerSecond = { [weak self] in self?.frameRate ?? 30 }
         timeline.finePixels = storage.state.settings.finePixels
         controls.backgroundColor = .clear
-        timeline.minimumValue = 0; timeline.minimumTrackTintColor = Theme.blue; timeline.maximumTrackTintColor = UIColor(white: 1, alpha: 0.20)
+        timeline.minimumValue = 0; timeline.minimumTrackTintColor = Theme.accent(storage.state.settings.accentHex); timeline.maximumTrackTintColor = UIColor(white: 1, alpha: 0.20)
         timeline.onBegin = { [weak self] in self?.beginSeek() }; timeline.addTarget(self, action: #selector(changeSeek), for: .valueChanged)
         timeline.addTarget(self, action: #selector(endSeek), for: [.touchUpInside, .touchUpOutside, .touchCancel]); controls.addSubview(timeline)
         markView.backgroundColor = .white; markView.layer.cornerRadius = 3; markView.addTarget(self, action: #selector(jumpToMark), for: .touchUpInside); timeline.addSubview(markView)
@@ -200,8 +196,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         stage.frame = CGRect(x: safe.left, y: 0, width: width, height: max(1, stageBottom))
         if immersive { stage.frame = view.bounds }
         immersionShade.frame = view.bounds
-        backdrop.frame = (storage.state.settings.viewerBackgroundAll122 ?? true) ? view.bounds : stage.frame
-        blur.frame = stage.bounds; blur.alpha = CGFloat(max(0, min(1, storage.state.settings.blurRadius / 48))); zoom.frame = stage.bounds
+        zoom.frame = stage.bounds
         if zoom.zoomScale == 1 {
             // Assigning frame while a page is translated can shift the underlying scroll view geometry.
             media.bounds = CGRect(origin: .zero, size: zoom.bounds.size)
@@ -217,10 +212,10 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         chrome.frame = CGRect(x: immersive ? safe.left : 0, y: safe.top, width: width, height: 64)
         if traitCollection.userInterfaceIdiom == .pad {
             topFrost.frame = CGRect(x: 0, y: max(0, safe.top - 14), width: stage.bounds.width, height: 22)
-            applyBlurMask(to: topFrost, holdUntil: 7)
+            applyBlurMask(to: topFrost, holdUntil: 0)
         } else {
-            topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 8)
-            applyBlurMask(to: topFrost, holdUntil: max(0, safe.top - 4))
+            topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 12)
+            applyBlurMask(to: topFrost, holdUntil: max(0, safe.top - 22))
         }
         moreButton193?.frame = CGRect(x: width - 60, y: 8, width: 48, height: 48)
         favorite.frame = CGRect(x: width - 118, y: 8, width: 48, height: 48)
@@ -236,7 +231,6 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         let reuseSharpImage = keepingPoster && index == selected && fullReady193 && assets[index].mediaType == .image
         let initialPoster = generation == 0 ? openingImage199 : nil
         generation += 1; let token = generation; selected = index; fullReady193 = reuseSharpImage
-        backdropWork?.cancel()
         adjacentPreview?.cancel()
         selectedOriginalWork?.cancel()
         repository.manager.cancelImageRequest(selectedScreenRequest)
@@ -261,18 +255,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         view.setNeedsLayout()
         if count { storage.update { state in var record = state.records[id] ?? MediaRecord(); record.viewed(); state.records[id] = record } }
         repository.thumbnail(asset, pixels: posterOnly ? 160 : 480) { [weak self] thumb in guard let self = self, self.generation == token else { return }; if !self.fullReady193, let thumb = thumb { self.image.image = thumb }
-            if !posterOnly, let thumb = thumb {
-                let radius = self.storage.state.settings.blurRadius
-                let refresh = DispatchWorkItem { [weak self] in
-                    guard let self = self, self.generation == token else { return }
-                    DispatchQueue.global(qos: .utility).async { [weak self] in
-                        let softened = PhotoBlur120.render(thumb, radius: radius)
-                        DispatchQueue.main.async { guard let self = self, self.generation == token else { return }; UIView.transition(with: self.backdrop, duration: self.storage.state.settings.reducedMotion ? 0 : 0.30, options: [.transitionCrossDissolve, .beginFromCurrentState, .allowUserInteraction]) { self.backdrop.image = softened } }
-                    }
-                }
-                self.backdropWork = refresh
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.075, execute: refresh)
-            } }
+        }
         let video = asset.mediaType == .video
         updateLiveButton199(asset.mediaSubtypes.contains(.photoLive))
         timeline.isHidden = !video; play.isHidden = !video; actions.arrangedSubviews[0].isHidden = !video; actions.arrangedSubviews[1].isHidden = !video; jump.isHidden = !video
@@ -889,7 +872,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: MediaCell.reuse, for: path) as! MediaCell, asset = assets[path.item], id = asset.localIdentifier
         cell.represented = id; cell.protectedBadge193.isHidden = true; cell.showName = false; cell.facts.isHidden = true; cell.videoIcon.isHidden = asset.mediaType != .video; cell.contentView.layer.cornerRadius = 8
-        cell.contentView.layer.borderWidth = path.item == selected ? 2 : 0; cell.contentView.layer.borderColor = Theme.blue.cgColor
+        cell.contentView.layer.borderWidth = path.item == selected ? 2 : 0; cell.contentView.layer.borderColor = Theme.accent(storage.state.settings.accentHex).cgColor
         let key = ObjectIdentifier(cell)
         if let old = stripRequests.removeValue(forKey: key) { repository.manager.cancelImageRequest(old) }
         let request = repository.visiblePreview(asset) { [weak cell] image in
@@ -950,14 +933,13 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         selectedOriginalWork?.cancel()
         repository.manager.cancelImageRequest(request)
         repository.manager.cancelImageRequest(selectedScreenRequest)
-        backdropWork?.cancel()
         if !stripPreview {
             stripCommit?.cancel()
             stripPreview = true
             stopPlayer()
             zoom.setZoomScale(1, animated: false)
             repository.manager.cancelImageRequest(request)
-            backdropWork?.cancel(); adjacentPreview?.cancel()
+            adjacentPreview?.cancel()
             precision.isHidden = true
         }
         let old = selected
@@ -972,13 +954,11 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         if let cell = strip.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaCell,
            cell.represented == asset.localIdentifier, let poster = cell.image.image {
             image.image = poster
-            refreshStripBackdrop(poster, generation: token)
         } else {
             image.image = nil
             selectedScreenRequest = repository.visiblePreview(asset) { [weak self] poster in
                 guard let self, self.generation == token else { return }
                 if !self.fullReady193 { self.image.image = poster }
-                self.refreshStripBackdrop(poster, generation: token)
             }
         }
         updateLiveButton199(asset.mediaSubtypes.contains(.photoLive))
@@ -997,19 +977,6 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             stripCommit = sharpen
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.095, execute: sharpen)
         }
-    }
-    private func refreshStripBackdrop(_ poster: UIImage, generation token: Int) {
-        backdropWork?.cancel()
-        let radius = storage.state.settings.blurRadius
-        let work = DispatchWorkItem { [weak self] in
-            let blurred = PhotoBlur120.render(poster, radius: radius)
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.stripPreview, self.generation == token else { return }
-                self.backdrop.image = blurred
-            }
-        }
-        backdropWork = work
-        stripBlurQueue.asyncAfter(deadline: .now() + 0.038, execute: work)
     }
     private func updateLiveButton199(_ available: Bool) {
         guard let button = liveButton199, liveAvailable199 != available else { return }

@@ -86,6 +86,7 @@ final class AppCoordinator {
                 catch { storage.lock(); DispatchQueue.main.async { controller?.busy(false); controller?.status193("生物识别未完成或授权已失效，请使用密码。") } }
             }
         }
+        controller.overrideUserInterfaceStyle = presenter.overrideUserInterfaceStyle
         controller.configureSlide()
         if !assets.isEmpty { controller.loadViewIfNeeded(); controller.status193("原片通过加密核验后，系统会询问是否删除。使用 iCloud 照片时，删除会同步到其他设备。") }
         presenter.present(controller, animated: true)
@@ -295,7 +296,7 @@ final class LandingController: UIViewController {
     init(privateMode: Bool, biometricEnabled: Bool = false) { self.privateMode = privateMode; self.biometricEnabled193 = biometricEnabled; super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {
-        super.viewDidLoad(); view.backgroundColor = Theme.background(dark193)
+        super.viewDidLoad(); view.backgroundColor = Theme.background(dark193); view.isOpaque = true; view.accessibilityViewIsModal = true
         scroll.alwaysBounceVertical = true; view.addSubview(scroll)
         stack.axis = .vertical; stack.spacing = 16; stack.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(stack)
         let brand = UILabel(); brand.text = privateMode ? "Nocturne Private" : "Nocturne"; brand.font = .systemFont(ofSize: 32, weight: .semibold); brand.textColor = Theme.text(dark193); brand.textAlignment = .center; stack.addArrangedSubview(brand)

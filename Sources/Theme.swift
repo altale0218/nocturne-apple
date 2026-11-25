@@ -2,7 +2,15 @@ import UIKit
 
 enum Theme {
     static let blue = UIColor(red: 0.16, green: 0.41, blue: 0.86, alpha: 1)
-    static func background(_ dark: Bool) -> UIColor { dark ? UIColor(white: 0.065, alpha: 1) : UIColor(red: 0.96, green: 0.97, blue: 0.98, alpha: 1) }
+    static func accent(_ hex: String?) -> UIColor {
+        guard let hex, hex.count == 7, hex.first == "#",
+              let value = UInt32(hex.dropFirst(), radix: 16) else { return blue }
+        return UIColor(red: CGFloat((value >> 16) & 255) / 255,
+                       green: CGFloat((value >> 8) & 255) / 255,
+                       blue: CGFloat(value & 255) / 255, alpha: 1)
+    }
+
+    static func background(_ dark: Bool) -> UIColor { dark ? UIColor(white: 0.065, alpha: 1) : UIColor(white: 0.965, alpha: 1) }
     static func text(_ dark: Bool) -> UIColor { dark ? UIColor(white: 0.94, alpha: 1) : UIColor(red: 0.10, green: 0.15, blue: 0.20, alpha: 1) }
     static func muted(_ dark: Bool) -> UIColor { dark ? UIColor(white: 0.62, alpha: 1) : UIColor(white: 0.42, alpha: 1) }
     static func button(_ symbol: String, target: Any?, action: Selector) -> UIButton {
@@ -23,40 +31,6 @@ enum Theme {
     }
     static func animate(reduced: Bool, _ changes: @escaping () -> Void, completion: ((Bool) -> Void)? = nil) {
         UIView.animate(withDuration: reduced ? 0 : 0.38, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0.25, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes, completion: completion)
-    }
-}
-final class FlowBackground: UIView {
-    let gradient = CAGradientLayer()
-    private let photo = UIImageView(), veil = UIView()
-    private var photoEpoch = 0
-    override init(frame: CGRect) {
-        super.init(frame: frame); isUserInteractionEnabled = false
-        photo.contentMode = .scaleAspectFill; photo.clipsToBounds = true; photo.transform = CGAffineTransform(scaleX: -1, y: 1); photo.alpha = 0.24; addSubview(photo); veil.backgroundColor = UIColor(white: 1, alpha: 0.52); addSubview(veil)
-        gradient.colors = [UIColor(red: 0.25, green: 0.51, blue: 0.85, alpha: 0.12).cgColor,
-                           UIColor(red: 0.64, green: 0.44, blue: 0.87, alpha: 0.10).cgColor,
-                           UIColor(red: 0.34, green: 0.75, blue: 0.71, alpha: 0.08).cgColor]
-        gradient.startPoint = CGPoint(x: 0, y: 0); gradient.endPoint = CGPoint(x: 1, y: 1)
-        layer.addSublayer(gradient)
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func layoutSubviews() { super.layoutSubviews(); gradient.frame = bounds; photo.frame = bounds; veil.frame = bounds }
-    func image(_ source: UIImage?, radius: Double, dark: Bool) {
-        photoEpoch += 1; let token = photoEpoch
-        veil.backgroundColor = dark ? UIColor(white: 0.05, alpha: 0.65) : UIColor(white: 1, alpha: 0.52)
-        guard let source = source else { photo.image = nil; return }
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let result = PhotoBlur120.render(source, radius: radius)
-            DispatchQueue.main.async { guard let self = self, token == self.photoEpoch else { return }; self.photo.image = result }
-        }
-    }
-    func run(_ enabled: Bool) {
-        gradient.removeAllAnimations()
-        guard enabled else { return }
-        let animation = CABasicAnimation(keyPath: "startPoint")
-        animation.fromValue = NSValue(cgPoint: CGPoint(x: -0.3, y: 0.1)); animation.toValue = NSValue(cgPoint: CGPoint(x: 1, y: 0.8))
-        animation.duration = 12; animation.autoreverses = true; animation.repeatCount = .infinity
-        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        gradient.add(animation, forKey: "flow")
     }
 }
 final class PreparationPanel: UIView {
@@ -157,8 +131,9 @@ func applyBlurMask(to effect: UIVisualEffectView, holdUntil: CGFloat) {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     let image = UIGraphicsImageRenderer(size: CGSize(width: 1, height: height), format: format).image { context in
-        let colors = [UIColor.black.cgColor, UIColor.clear.cgColor] as CFArray
-        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) else { return }
+        let levels: [CGFloat] = [1, 0.90, 0.68, 0.42, 0.18, 0.045, 0]
+        let colors = levels.map { UIColor(white: 0, alpha: $0).cgColor } as CFArray
+        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: nil) else { return }
         context.cgContext.drawLinearGradient(gradient, start: CGPoint(x: 0, y: holdUntil),
                                              end: CGPoint(x: 0, y: height), options: [.drawsBeforeStartLocation])
     }

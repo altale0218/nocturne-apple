@@ -37,9 +37,9 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
     }
     private func refreshSections() {
         let p = storage.state.settings
-        sections = [["appearance", "chrome", "language", "motion"],
+        sections = [["appearance", "accent", "language", "motion"],
                     ["size", "square", "names", "views", "duration"],
-                    ["filmstrip", "swipeDismiss", "blur", "viewerAll", "date", "fine"],
+                    ["filmstrip", "swipeDismiss", "date", "fine"],
                     ["videoDoubleTap", "viewerMuted", "hold", "openMark"],
                     ["preview"], ["mode", "boundary", "privacy"], []]
         sections[6].append("storageAudit")
@@ -106,7 +106,6 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         case "privacy": return Strings.text("隐私政策", "Privacy policy", "プライバシーポリシー", "隱私權政策")
         case "password": return Strings.text("更改密码", "Change password", "パスワードを変更", "更改密碼")
         case "size": return Strings.text("片源大小", "Media size", "表示サイズ", "片源大小")
-        case "viewerAll": return Strings.text("模糊延伸至查看器控制区", "Blur behind viewer controls", "操作エリアまでぼかす", "模糊延伸至檢視器控制區")
         case "date": return Strings.text("显示拍摄日期", "Show captured date", "撮影日を表示", "顯示拍攝日期")
         case "fine": return Strings.text("精细拖动 · 每帧点数", "Fine scrub · points per frame", "精密移動・1フレームのポイント数", "精細拖動・每幀點數")
         case "hold": return Strings.text("长按 2×，拖到底部锁定", "Hold 2×, drag down to lock", "長押し2倍速・下端で固定", "長按 2×，拖到底部鎖定")
@@ -119,7 +118,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         case "squareCorners": return "1:1卡片保留圆角"
         case "biometric": return "生物识别解锁"
         case "language": return "语言 / Language / 言語"
-        case "chrome": return Strings.text("主题取色", "Theme colors", "テーマの色", "主題取色")
+        case "accent": return Strings.text("主题色", "Accent color", "アクセントカラー", "主題色")
         case "motion": return Strings.text("减少动态效果", "Reduce motion", "視差効果を減らす", "減少動態效果")
         case "names": return Strings.text("按拍摄日期分组", "Group by capture date", "撮影日ごとにまとめる", "按拍攝日期分組")
         case "views": return Strings.text("显示观看次数", "Show view counts", "閲覧回数を表示", "顯示觀看次數")
@@ -135,7 +134,6 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         case "limit": return Strings.text("并行视频上限", "Preview limit", "同時動画の上限", "並行影片上限")
         case "back": return Strings.text("双击左侧回退", "Double-tap left rewind", "左をダブルタップで戻る", "雙擊左側後退")
         case "forward": return Strings.text("双击右侧前进", "Double-tap right forward", "右をダブルタップで進む", "雙擊右側前進")
-        case "blur": return Strings.text("静态模糊强度", "Static blur strength", "静的ぼかしの強さ", "靜態模糊強度")
         case "mode": return storage.envelope.privateMode ? Strings.text("返回普通图库", "Switch to ordinary", "通常モードに変更", "切換普通模式") : Strings.text("打开 Private", "Enable Private", "Private を有効化", "啟用 Private")
         case "boundary": return Strings.text("保护范围与性能影响", "Protection and performance", "保護範囲と性能への影響", "保護範圍與效能影響")
         default: return "Nocturne · " + Release.version
@@ -167,7 +165,6 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         case "swipeDismiss": switchValue = p.swipeDismiss199 ?? true
         case "viewerMuted": switchValue = p.viewerMuted204 ?? false
         case "videoDoubleTap": switchValue = p.videoDoubleTap204 ?? true
-        case "viewerAll": switchValue = p.viewerBackgroundAll122 ?? true
         default: switchValue = nil
         }
         #if !NOCTURNE_LEGACY
@@ -182,6 +179,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
             toggle.removeTarget(self, action: #selector(toggled(_:)), for: .valueChanged)
             toggle.accessibilityIdentifier = id
             toggle.accessibilityLabel = cell.textLabel?.text
+            toggle.onTintColor = Theme.accent(p.accentHex)
             toggle.setOn(value, animated: false)
             toggle.addTarget(self, action: #selector(toggled(_:)), for: .valueChanged)
             cell.accessoryType = .none
@@ -204,6 +202,17 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         if id == "language" { cell.detailTextLabel?.text = Strings.language }
         if id == "biometric" { cell.detailTextLabel?.text = storage.envelope.biometric193 == true ? "已启用" : "未启用" }
         if id == "appearance" { cell.detailTextLabel?.text = p.appearance.rawValue }
+        if id == "accent" {
+            let swatch = UIView(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
+            swatch.backgroundColor = Theme.accent(p.accentHex)
+            swatch.layer.cornerRadius = 12
+            swatch.layer.borderColor = UIColor.separator.cgColor
+            swatch.layer.borderWidth = 1 / UIScreen.main.scale
+            cell.accessoryView = swatch
+            cell.accessibilityValue = p.accentHex ?? "#2969DB"
+        } else {
+            cell.accessibilityValue = nil
+        }
         if id == "limit" { cell.detailTextLabel?.text = String(p.maximumPreviews) }
         if id == "back" { cell.detailTextLabel?.text = "\(Int(p.skipBackward)) s" }
         if id == "forward" { cell.detailTextLabel?.text = "\(Int(p.skipForward)) s" }
@@ -230,7 +239,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
                 if sender.isOn && (state.settings.sortGallery199 ?? 0) >= 2 { state.settings.sortGallery199 = 0 }
             default: break
             }
-            switch sender.accessibilityIdentifier { case "square": state.settings.squareTiles193 = sender.isOn; case "squareCorners": state.settings.roundedSquare193 = sender.isOn; case "motion": state.settings.reducedMotion = sender.isOn; case "names": state.settings.groupDates199 = sender.isOn; case "views": state.settings.showViews = sender.isOn; case "duration": state.settings.showDuration = sender.isOn; case "sync": state.settings.automaticSync = sender.isOn; case "preview": state.settings.previewVideos = sender.isOn; case "viewerAll": state.settings.viewerBackgroundAll122 = sender.isOn; case "date": state.settings.showDate122 = sender.isOn; case "hold": state.settings.holdSpeed122 = sender.isOn; case "openMark": state.settings.openAtMarker122 = sender.isOn; case "markLoop": state.settings.markerPreview122 = sender.isOn; default: break }
+            switch sender.accessibilityIdentifier { case "square": state.settings.squareTiles193 = sender.isOn; case "squareCorners": state.settings.roundedSquare193 = sender.isOn; case "motion": state.settings.reducedMotion = sender.isOn; case "names": state.settings.groupDates199 = sender.isOn; case "views": state.settings.showViews = sender.isOn; case "duration": state.settings.showDuration = sender.isOn; case "sync": state.settings.automaticSync = sender.isOn; case "preview": state.settings.previewVideos = sender.isOn; case "date": state.settings.showDate122 = sender.isOn; case "hold": state.settings.holdSpeed122 = sender.isOn; case "openMark": state.settings.openAtMarker122 = sender.isOn; case "markLoop": state.settings.markerPreview122 = sender.isOn; default: break }
         }
         try? storage.save()
         pendingGalleryRefresh = true
@@ -271,11 +280,10 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         case "biometric": configureBiometric193()
         case "language": choices(id, names: ["简体中文", "English", "繁體中文", "日本語"], values: ["zh-Hans", "en", "zh-Hant", "ja"]) { state, value in state.settings.language = value; Strings.language = value }
         case "appearance": choices(id, names: [Strings.text("跟随系统", "System", "システム", "跟隨系統"), Strings.text("浅色", "Light", "ライト", "淺色"), Strings.text("深色", "Dark", "ダーク", "深色")], values: ["system", "light", "dark"]) { $0.settings.appearance = Appearance(rawValue: $1)! }
-        case "chrome": choices(id, names: [Strings.text("主题色", "Theme", "テーマ", "主題色"), Strings.text("图库融合", "Gallery blend", "写真と調和", "圖庫融合"), Strings.text("流光渐变", "Flowing gradient", "流れるグラデーション", "流光漸層")], values: ["theme", "gallery", "flowing"]) { $0.settings.chrome = ChromeSource(rawValue: $1)! }
+        case "accent": chooseAccent()
         case "limit": number(id, current: Double(storage.state.settings.maximumPreviews), range: 1...16) { $0.settings.maximumPreviews = Int($1) }
         case "back": number(id, current: storage.state.settings.skipBackward, range: 1...120) { $0.settings.skipBackward = $1 }
         case "forward": number(id, current: storage.state.settings.skipForward, range: 1...120) { $0.settings.skipForward = $1 }
-        case "blur": number(id, current: storage.state.settings.blurRadius, range: 0...48) { $0.settings.blurRadius = $1 }
         case "mode": changeMode()
         case "boundary": message(label(id), Strings.text("缓存始终经过认证加密。Private 增加每次开启的密码验证，影响解锁耗时；不会逐帧验证密码或降低原片分辨率。系统相册中的原片仍由系统管理，不会因为开启 Private 自动隐藏或加密复制。本工程未经过安全审计。", "Caches always use authenticated encryption. Private adds startup password verification, affecting unlock time, not per-frame playback or original resolution. Originals in Photos remain managed by the system and are not hidden or copied by enabling Private. This engineering preview has not had a security audit.", "キャッシュは常に認証付き暗号化。Private は起動時のパスワード検証を追加し、解除時間に影響します。フレーム処理や元画像の解像度は変えません。システム写真の元ファイルは自動的に非表示や複製になりません。セキュリティ監査は未実施です。", "快取始終使用驗證加密。Private 增加啟動密碼驗證，影響解鎖時間，不影響逐幀播放與原片解析度。系統相簿原片不會自動隱藏或加密複製。本工程未經安全審計。"))
         case "activityUnavailable": message("实时活动", "此安装包省略了实时活动扩展。请安装保留扩展的完整 IPA，并在 iOS 的 Nocturne 设置中允许实时活动。")
@@ -500,7 +508,24 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         pendingGalleryRefresh = false
         changed?()
     }
+    private func chooseAccent() {
+        if #available(iOS 14, *) {
+            let picker = UIColorPickerViewController()
+            picker.title = label("accent")
+            picker.supportsAlpha = false
+            picker.selectedColor = Theme.accent(storage.state.settings.accentHex)
+            picker.delegate = self
+            present(picker, animated: true)
+        } else {
+            choices("accent", names: ["Blue", "Teal", "Purple", "Red", "Orange"],
+                    values: ["#2969DB", "#356F67", "#7454AA", "#BD3650", "#B85D24"]) { $0.settings.accentHex = $1 }
+        }
+    }
+
     private func applyAppearance() {
+        let accent = Theme.accent(storage.state.settings.accentHex)
+        view.tintColor = accent
+        navigationController?.view.tintColor = accent
         if #available(iOS 13, *) {
             let appearance = storage.state.settings.appearance
             let style: UIUserInterfaceStyle = appearance == .system ? .unspecified : appearance == .dark ? .dark : .light
@@ -851,5 +876,20 @@ private enum AppleUpdateNetwork {
     private func message(_ title: String, _ text: String) {
         let dialog = UIAlertController(title: title, message: text, preferredStyle: .alert)
         dialog.addAction(UIAlertAction(title: "好", style: .cancel)); present(dialog, animated: true)
+    }
+}
+
+@available(iOS 14.0, *)
+extension SettingsController: UIColorPickerViewControllerDelegate {
+    func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard viewController.selectedColor.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return }
+        let channels = [red, green, blue].map { Int((min(1, max(0, $0)) * 255).rounded()) }
+        let value = String(format: "#%02X%02X%02X", channels[0], channels[1], channels[2])
+        storage.update { $0.settings.accentHex = value }
+        try? storage.save()
+        applyAppearance()
+        tableView.reloadData()
+        applyGallerySettings()
     }
 }
