@@ -588,6 +588,27 @@ final class NocturneTests: XCTestCase {
         XCTAssertFalse(exact.contains { $0.members.contains(4_548) || $0.members.contains(4_549) })
     }
 
+    func testSavedDuplicateGroupsSurviveReorderingAndIncompleteRefresh() {
+        typealias Group = PhotoAlbumDuplicates.Group
+        let previous = [
+            Group(exact: true, members: [0, 1, 2], video: false),
+            Group(exact: true, members: [3, 4], video: false),
+            Group(exact: false, members: [5, 6], video: false),
+            Group(exact: false, members: [7, 8], video: false)
+        ]
+        let current = PhotoAlbumDuplicates.remapSavedGroups(previous, indexes: [
+            0: 7, 2: 1, 3: 3, 4: 5, 5: 0, 6: 4, 7: 8
+        ])
+        XCTAssertEqual(current.map(\.members), [[7, 1], [3, 5], [0, 4]])
+        let scanned = [Group(exact: true, members: [3, 5, 6], video: false)]
+        let retained = PhotoAlbumDuplicates.retainVerifiedGroups(scanned, previous: current,
+                                                                unreadable: [1, 5], similarIncomplete: true)
+        XCTAssertEqual(retained.map(\.members), [[3, 5, 6], [7, 1], [0, 4]])
+        XCTAssertEqual(PhotoAlbumDuplicates.retainVerifiedGroups(scanned, previous: current,
+                                                                  unreadable: [], similarIncomplete: false).map(\.members),
+                       [[3, 5, 6]])
+    }
+
     func testExactCopiesShareOneThumbnailScanWhileUnknownOriginalsRemainIndependent() {
         let batches = PhotoAlbumDuplicates.visualWorkItems(["a", nil, "b", "a", nil, "b", "a"])
         XCTAssertEqual(batches, [[0, 3, 6], [1], [2, 5], [4]])

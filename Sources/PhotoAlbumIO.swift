@@ -920,7 +920,10 @@ enum PhotoAlbumDuplicates {
         return !first.video || abs(first.duration - second.duration) <= max(0.25, 0.015 * max(first.duration, second.duration))
     }
 
+    typealias Report = (assets: [PHAsset], result: Results, unreadable: [Int], visualUnavailable: [Int])
+
     private struct SavedReview: Codable {
+        var memberRevisions: [Int: String]? = nil
         let stamp: Data
         let result: Results
         let unreadable: [Int]
@@ -934,38 +937,93 @@ enum PhotoAlbumDuplicates {
         }
     }
 
+    private static func assetRevision(_ asset: PHAsset) -> String {
+        let modified = asset.modificationDate?.timeIntervalSinceReferenceDate
+        let created = asset.creationDate?.timeIntervalSinceReferenceDate
+        let identity = "\(asset.localIdentifier.utf8.count):\(asset.localIdentifier)|\(modified ?? -1)|\(created ?? -1)"
+        let media = "\(asset.mediaType.rawValue)|\(asset.mediaSubtypes.rawValue)|\(asset.pixelWidth)|\(asset.pixelHeight)|\(asset.duration)"
+        return "\(identity)|\(media)\n"
+    }
+
     private static func revision(_ selection: PhotoSyncLibrary.Selection) throws -> Data {
         var digest = SHA256()
         digest.update(data: Data((selection.limited ? "limited\n" : "full\n").utf8))
         for asset in selection.visible {
             try Task.checkCancellation()
-            let modified = asset.modificationDate?.timeIntervalSinceReferenceDate
-            let created = asset.creationDate?.timeIntervalSinceReferenceDate
-            let identity = "\(asset.localIdentifier.utf8.count):\(asset.localIdentifier)|\(modified ?? -1)|\(created ?? -1)"
-            let media = "\(asset.mediaType.rawValue)|\(asset.mediaSubtypes.rawValue)|\(asset.pixelWidth)|\(asset.pixelHeight)|\(asset.duration)"
-            digest.update(data: Data("\(identity)|\(media)\n".utf8))
+            digest.update(data: Data(assetRevision(asset).utf8))
         }
         return Data(digest.finalize())
     }
 
+    private static func reviewKey(_ albumID: String) -> String {
+        AppleSyncTransport.hash("duplicate-review/v2/" + albumID)
+    }
+
+    private static func readSavedReview(storage: SecureStorage, albumID: String, lease: Int) -> SavedReview? {
+        let key = reviewKey(albumID)
+        let payload = (try? storage.albumSyncRecord(key, lease: lease, duplicateReview: true)) ??
+                      (try? storage.albumSyncRecord(key, lease: lease))
+        guard let payload, let decoded = try? (payload as NSData).decompressed(using: .lzfse) as Data else { return nil }
+        return try? JSONDecoder().decode(SavedReview.self, from: decoded)
+    }
+
+    static func savedReview(storage: SecureStorage, albumID: String, lease: Int) throws -> Report? {
+        guard let saved = readSavedReview(storage: storage, albumID: albumID, lease: lease) else { return nil }
+        let selection = try PhotoSyncLibrary(storage: storage).albumContents(albumID, lease: lease)
+        try storage.validateResourceLease193(lease)
+        return try validatedReport(saved, selection: selection, stamp: revision(selection))
+    }
+
+    private static func validatedReport(_ saved: SavedReview, selection: PhotoSyncLibrary.Selection, stamp: Data) throws -> Report? {
+        let assets = selection.visible
+        if saved.matches(stamp, count: assets.count) {
+            return (assets, saved.result, saved.unreadable, saved.visualUnavailable)
+        }
+        guard let revisions = saved.memberRevisions else { return nil }
+        let current = Dictionary(uniqueKeysWithValues: try assets.enumerated().map { index, asset in
+            try Task.checkCancellation()
+            return (assetRevision(asset), index)
+        })
+        let indexes = revisions.compactMapValues { current[$0] }
+        let groups = remapSavedGroups(saved.result.groups, indexes: indexes)
+        guard !groups.isEmpty else { return nil }
+        let unreadable = saved.unreadable.compactMap { indexes[$0] }
+        let unavailable = saved.visualUnavailable.compactMap { indexes[$0] }
+        return (assets, Results(groups: groups, unavailable: unreadable.count,
+                                approximateIncomplete: saved.result.approximateIncomplete), unreadable, unavailable)
+    }
+
+    static func remapSavedGroups(_ groups: [Group], indexes: [Int: Int]) -> [Group] {
+        groups.compactMap { group in
+            let members = group.members.compactMap { indexes[$0] }
+            // Review modified similar groups again before presenting a refreshed result.
+            guard members.count >= 2, group.exact || members.count == group.members.count else { return nil }
+            return Group(exact: group.exact, members: members, video: group.video)
+        }
+    }
+
     static func scan(storage: SecureStorage, albumID: String, lease: Int, reuseSaved: Bool = true,
-                     gentle: Bool = false, progress: (String, Int, Int) -> Void) async throws -> (assets: [PHAsset], result: Results, unreadable: [Int], visualUnavailable: [Int]) {
+                     gentle: Bool = false, progress: (String, Int, Int) -> Void) async throws -> Report {
         let library = PhotoSyncLibrary(storage: storage)
         if gentle { try await GalleryWorkBudget.waitForAnalysisWindow() }
         progress("读取相册清单", 0, 0)
         let selected = try library.albumContents(albumID, lease: lease)
         progress("核对上次检查记录", 0, 0)
         let stamp = try revision(selected)
-        let key = AppleSyncTransport.hash("duplicate-review/v2/" + albumID)
+        let key = reviewKey(albumID)
+        let previous = readSavedReview(storage: storage, albumID: albumID, lease: lease)
         if reuseSaved,
-           let payload = try? (storage.albumSyncRecord(key, lease: lease, duplicateReview: true) ?? storage.albumSyncRecord(key, lease: lease)),
-           let decoded = try? (payload as NSData).decompressed(using: .lzfse) as Data,
-           let saved = try? JSONDecoder().decode(SavedReview.self, from: decoded),
+           let saved = previous,
            saved.matches(stamp, count: selected.visible.count),
            (saved.unreadable.isEmpty && saved.visualUnavailable.isEmpty && !saved.result.approximateIncomplete) ||
            (saved.savedAt.map { Date().timeIntervalSince($0) < 24 * 60 * 60 } ?? false) {
             try storage.validateResourceLease193(lease)
             try Task.checkCancellation()
+            if saved.memberRevisions == nil {
+                var upgraded = saved
+                upgraded.memberRevisions = reviewMemberRevisions(saved, assets: selected.visible)
+                try? saveReview(upgraded, storage: storage, key: key, lease: lease)
+            }
             return (selected.visible, saved.result, saved.unreadable, saved.visualUnavailable)
         }
         let assetCount = selected.visible.count
@@ -1016,7 +1074,7 @@ enum PhotoAlbumDuplicates {
             return entries.sorted { $0.index < $1.index }
         }
         if gentle { try await GalleryWorkBudget.waitForAnalysisWindow() }
-        let result = try groups(entries, unavailable: source.unavailable) { done, total in
+        let scanned = try groups(entries, unavailable: source.unavailable) { done, total in
             progress("比较相似指纹", done, total)
         }
         let visualUnavailable = work.compactMap { batch -> Int? in
@@ -1024,16 +1082,62 @@ enum PhotoAlbumDuplicates {
             return batch.first
         }
         let unreadable = entries.filter { $0.raw == nil }.map(\.index)
+        let result: Results
+        if let previous, scanned.approximateIncomplete || !unreadable.isEmpty,
+           let saved = try validatedReport(previous, selection: selected, stamp: stamp) {
+            result = Results(groups: retainVerifiedGroups(scanned.groups, previous: saved.result.groups,
+                                                          unreadable: Set(unreadable), similarIncomplete: scanned.approximateIncomplete),
+                             unavailable: scanned.unavailable, approximateIncomplete: scanned.approximateIncomplete)
+        } else {
+            result = scanned
+        }
         try Task.checkCancellation()
         progress("保存检查结果", 0, 0)
         let current = try library.albumContents(albumID, lease: lease)
         guard try revision(current) == stamp else { throw MediaError193.changed }
-        let report = SavedReview(stamp: stamp, result: result, unreadable: unreadable,
+        var report = SavedReview(stamp: stamp, result: result, unreadable: unreadable,
                                  visualUnavailable: visualUnavailable, savedAt: Date())
-        let encoded = try JSONEncoder().encode(report)
-        let compressed = try (encoded as NSData).compressed(using: .lzfse) as Data
-        try storage.writeAlbumSyncRecord(compressed, name: key, lease: lease, duplicateReview: true)
+        report.memberRevisions = reviewMemberRevisions(report, assets: assets)
+        try saveReview(report, storage: storage, key: key, lease: lease)
         return (assets, result, unreadable, visualUnavailable)
+    }
+
+    static func retainVerifiedGroups(_ scanned: [Group], previous: [Group],
+                                     unreadable: Set<Int>, similarIncomplete: Bool) -> [Group] {
+        var exact = Set(scanned.filter(\.exact).flatMap(\.members))
+        var similar = Set(scanned.filter { !$0.exact }.flatMap(\.members))
+        var groups = scanned
+        for group in previous {
+            if group.exact {
+                guard !unreadable.isDisjoint(with: group.members), exact.isDisjoint(with: group.members) else { continue }
+                exact.formUnion(group.members)
+            } else {
+                guard similarIncomplete, similar.isDisjoint(with: group.members) else { continue }
+                similar.formUnion(group.members)
+            }
+            groups.append(group)
+        }
+        return groups.sorted {
+            if $0.exact != $1.exact { return $0.exact }
+            return ($0.members.first ?? 0) < ($1.members.first ?? 0)
+        }
+    }
+
+    private static func reviewMemberRevisions(_ review: SavedReview, assets: [PHAsset]) -> [Int: String] {
+        let references = Set(review.result.groups.flatMap(\.members) + review.unreadable + review.visualUnavailable)
+        return Dictionary(uniqueKeysWithValues: references.map { ($0, assetRevision(assets[$0])) })
+    }
+
+    private static func saveReview(_ review: SavedReview, storage: SecureStorage, key: String, lease: Int) throws {
+        let encoder = JSONEncoder()
+        var compressed = try (encoder.encode(review) as NSData).compressed(using: .lzfse) as Data
+        if compressed.count >= 4 * 1024 * 1024 - 1024 {
+            // Preserve the compact same-revision report for very large libraries.
+            var compact = review
+            compact.memberRevisions = nil
+            compressed = try (encoder.encode(compact) as NSData).compressed(using: .lzfse) as Data
+        }
+        try storage.writeAlbumSyncRecord(compressed, name: key, lease: lease, duplicateReview: true)
     }
 
     static func visualWorkItems(_ originals: [String?]) -> [[Int]] {

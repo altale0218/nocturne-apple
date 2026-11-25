@@ -10,9 +10,16 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     let layout = GalleryLayout(), panel = PreparationPanel()
     private(set) var collection: UICollectionView!
     private let titleLabel = UILabel()
-    private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
-    private let titleFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+    private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+    private let titleFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
     private let gridViewport = UIView()
+    private let headerChrome = GalleryHeaderChrome()
+    private let returnViewport = UIView()
+
+    private var usesNativeTopBlur: Bool {
+        if #available(iOS 26, *) { return traitCollection.userInterfaceIdiom != .pad }
+        return false
+    }
     private lazy var navButton = Theme.button("line.3.horizontal", target: self, action: #selector(navigate))
     private lazy var moreButton: UIButton = {
         let button = NativeMoreButton(type: .system)
@@ -59,7 +66,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     }()
     private var placedInsets193 = false
     #if !NOCTURNE_LEGACY
-    private var pendingAnalysis: DispatchWorkItem?
+    private var analysisScheduled = false
     #endif
     private var videoWatermarkTick: CFTimeInterval = 0
     private var cycleStarted: [String: CFTimeInterval] = [:]
@@ -97,6 +104,20 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         gridViewport.clipsToBounds = true
         foreground.addSubview(gridViewport)
         gridViewport.addSubview(collection)
+        returnViewport.clipsToBounds = true
+        returnViewport.isUserInteractionEnabled = false
+        foreground.addSubview(returnViewport)
+        if #available(iOS 26, *) {
+            collection.topEdgeEffect.isHidden = !usesNativeTopBlur
+            collection.bottomEdgeEffect.isHidden = true
+            if usesNativeTopBlur {
+                collection.topEdgeEffect.style = .soft
+                let interaction = UIScrollEdgeElementContainerInteraction()
+                interaction.scrollView = collection
+                interaction.edge = .top
+                headerChrome.addInteraction(interaction)
+            }
+        }
         scrollThumb.layer.cornerRadius = 14
         scrollThumb.clipsToBounds = true
         scrollThumb.transform = CGAffineTransform(scaleX: 0.82, y: 0.82)
@@ -130,7 +151,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         titleLabel.adjustsFontSizeToFitWidth = true
         titleLabel.minimumScaleFactor = 0.65
         titleLabel.accessibilityTraits.insert(.header)
-        foreground.addSubview(titleLabel)
+        foreground.addSubview(headerChrome)
+        headerChrome.addSubview(titleLabel)
         for button in [navButton, moreButton, selectionMore] {
             button.layer.cornerRadius = 24
             if #available(iOS 15, *) {
@@ -140,7 +162,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                 configuration.cornerStyle = .capsule
                 button.configuration = configuration
             }
-            foreground.addSubview(button)
+            headerChrome.addSubview(button)
         }
         foreground.addSubview(panel)
         repository.changed = { [weak self] in
@@ -160,6 +182,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         foreground.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         let safe = view.safeAreaInsets
         let headerBottom = safe.top + 72
+        headerChrome.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: safe.top + 51)
         let right = view.bounds.width - safe.right - 16
         let titleLeft = safe.left + 72
         let actionTop = safe.top + 3
@@ -170,10 +193,11 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         titleLabel.frame = CGRect(x: titleLeft, y: actionTop, width: max(1, titleRight - titleLeft - 10), height: 48)
         let isPad = traitCollection.userInterfaceIdiom == .pad
         titleFrost.isHidden = !isPad
+        statusFrost.isHidden = usesNativeTopBlur
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if isPad {
-            let statusBand = CGRect(x: 0, y: max(0, safe.top - 18), width: view.bounds.width, height: 18)
+            let statusBand = CGRect(x: 0, y: 0, width: view.bounds.width, height: safe.top + 9)
             statusFrost.frame = statusBand
             applyBlurMask(to: statusFrost, holdUntil: 0)
             let titleWidth = min(titleLabel.bounds.width, titleLabel.intrinsicContentSize.width)
@@ -182,17 +206,19 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             titleFrost.layer.cornerRadius = 12
             titleFrost.clipsToBounds = true
             applyBlurMask(to: titleFrost, holdUntil: 0)
-        } else {
-            statusFrost.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: headerBottom + 22)
-            applyBlurMask(to: statusFrost, holdUntil: safe.top + 8)
+        } else if !usesNativeTopBlur {
+            statusFrost.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: headerBottom + 14)
+            applyBlurMask(to: statusFrost, holdUntil: 0)
         }
         CATransaction.commit()
         let previousTop = collection.contentInset.top, atTop = collection.contentOffset.y <= -collection.contentInset.top + 1
-        gridViewport.frame = CGRect(x: safe.left, y: safe.top,
+        gridViewport.frame = CGRect(x: safe.left, y: 0,
                                     width: max(0, view.bounds.width - safe.left - safe.right),
-                                    height: max(0, view.bounds.height - safe.top))
+                                    height: view.bounds.height)
+        returnViewport.frame = CGRect(x: safe.left, y: safe.top, width: gridViewport.bounds.width,
+                                      height: max(0, view.bounds.height - safe.top))
         collection.frame = gridViewport.bounds
-        collection.contentInset.top = headerBottom - safe.top
+        collection.contentInset.top = headerBottom
         collection.contentInset.bottom = safe.bottom + 12
         collection.scrollIndicatorInsets = UIEdgeInsets(top: collection.contentInset.top, left: 0, bottom: safe.bottom, right: 0)
         if !placedInsets193 || atTop { collection.contentOffset.y = -collection.contentInset.top }
@@ -232,15 +258,15 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     }
 
     private func scheduleDuplicateAnalysis() {
-        guard !storage.envelope.privateMode else { return }
-        pendingAnalysis?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.view.window != nil, UIApplication.shared.applicationState == .active,
+        guard !storage.envelope.privateMode, !analysisScheduled else { return }
+        analysisScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.analysisScheduled = false
+            guard self.view.window != nil, UIApplication.shared.applicationState == .active,
                   let lease = try? self.storage.resourceLease193() else { return }
             AppleDuplicateReviewTask.startAutomatic(storage: self.storage, lease: lease)
         }
-        pendingAnalysis = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
     }
     #endif
     override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); galleryVisible = false; stopMotion(); previews.values.forEach { $0.pause() } }
@@ -400,8 +426,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
         viewer.returnImageHost = { [weak self] ghost in
             guard let self, self.foreground.window != nil else { return nil }
-            self.gridViewport.addSubview(ghost)
-            return self.gridViewport
+            self.returnViewport.addSubview(ghost)
+            return self.returnViewport
         }
         present(viewer, animated: false)
     }
@@ -1361,6 +1387,13 @@ private final class PrivateDuplicateList204: UITableViewController {
     }
 }
 
+
+private final class GalleryHeaderChrome: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+}
 
 /// Owns the full-screen background while the page slides over the gallery.
 private final class GallerySubpageNavigation: UINavigationController {

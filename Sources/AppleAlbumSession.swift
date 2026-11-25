@@ -1780,7 +1780,7 @@ private final class AppleDuplicateComparisonController: UIPageViewController, UI
 
 @MainActor
 final class AppleDuplicateReviewTask {
-    typealias Result = (assets: [PHAsset], result: PhotoAlbumDuplicates.Results, unreadable: [Int], visualUnavailable: [Int])
+    typealias Result = PhotoAlbumDuplicates.Report
     typealias Progress = (String, Int, Int) -> Void
 
     private struct Key: Hashable {
@@ -2271,9 +2271,7 @@ private final class AppleAlbumAssetCell: UITableViewCell {
 extension AppleDuplicateReviewTask {
     static func startAutomatic(storage: SecureStorage, lease: Int) {
         let permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        let system = ProcessInfo.processInfo
-        guard (permission == .authorized || permission == .limited), !system.isLowPowerModeEnabled,
-              system.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return }
+        guard permission == .authorized || permission == .limited else { return }
         _ = open(storage: storage, album: PhotoSyncLibrary.Album.all.identifier,
                  lease: lease, reuseSaved: true, automatic: true)
     }
@@ -2325,6 +2323,8 @@ private final class AppleDuplicateCardsController: UIViewController, UICollectio
     private var groups: [(items: [PHAsset], video: Bool)] = []
     private var job: AppleDuplicateReviewTask?
     private var selecting = false
+    private var hasSavedResult = false
+    private var canManageResults = false
     private let status = UILabel()
     private let bar = UIProgressView(progressViewStyle: .default)
     private let spinner = UIActivityIndicatorView(style: .medium)
@@ -2414,9 +2414,10 @@ private final class AppleDuplicateCardsController: UIViewController, UICollectio
 
     private func start(reuseSaved: Bool) {
         guard job == nil else { return }
-        groups = []
         selecting = false
         collection.allowsMultipleSelection = false
+        collection.reloadData()
+        canManageResults = false
         collection.reloadData()
         showProgress("准备检查", done: 0, total: 0)
         let running = AppleDuplicateReviewTask.open(storage: storage, album: PhotoSyncLibrary.Album.all.identifier,
@@ -2427,8 +2428,20 @@ private final class AppleDuplicateCardsController: UIViewController, UICollectio
             guard let self, self.taskButton.isEnabled else { return }
             self.showProgress(stage, done: done, total: total)
         }
+        let storage = self.storage, lease = self.lease
         Task { [weak self] in
             defer { running.removeObserver(observer) }
+            let cached = await Task.detached(priority: .userInitiated) {
+                try? PhotoAlbumDuplicates.savedReview(storage: storage, albumID: PhotoSyncLibrary.Album.all.identifier,
+                                                     lease: lease)
+            }.value
+            if let self, self.job === running, let cached,
+               (try? storage.validateResourceLease193(lease)) != nil {
+                if !self.hasSavedResult { self.status.text = "上次结果 · " + (self.status.text ?? "") }
+                self.hasSavedResult = true
+                self.display(cached)
+                self.collection.reloadData()
+            }
             let result = await running.task.result
             guard let self, self.job === running else { return }
             self.job = nil
@@ -2437,10 +2450,10 @@ private final class AppleDuplicateCardsController: UIViewController, UICollectio
             do {
                 let report = try result.get()
                 try self.storage.validateResourceLease193(self.lease)
+                self.hasSavedResult = true
+                self.canManageResults = true
+                self.display(report)
                 let exact = self.mode == .exact
-                self.groups = report.result.groups.filter { $0.exact == exact }.map { group in
-                    (group.members.map { report.assets[$0] }, group.video)
-                }
                 var details = [self.groups.isEmpty ? "未找到\(self.mode.title)" : "共 \(self.groups.count) 组"]
                 if !report.unreadable.isEmpty { details.append("\(report.unreadable.count) 项原片暂不可读取") }
                 if !exact && report.result.approximateIncomplete { details.append("部分项目无法完成相似检查") }
@@ -2449,24 +2462,32 @@ private final class AppleDuplicateCardsController: UIViewController, UICollectio
                 }
                 self.status.text = details.joined(separator: " · ")
             } catch is CancellationError {
-                self.status.text = "检查已取消"
+                self.status.text = self.hasSavedResult ? "检查已取消 · 保留上次结果" : "检查已取消"
             } catch {
-                self.status.text = "检查未完成。\(mediaFailure193(error))"
+                self.status.text = (self.hasSavedResult ? "保留上次结果 · " : "") + "检查未完成。\(mediaFailure193(error))"
             }
             self.collection.reloadData()
             self.updateButtons()
         }
     }
 
+    private func display(_ report: PhotoAlbumDuplicates.Report) {
+        let exact = mode == .exact
+        groups = report.result.groups.filter { $0.exact == exact }.map { group in
+            (group.members.map { report.assets[$0] }, group.video)
+        }
+    }
+
     private func showProgress(_ phase: String, done: Int, total: Int) {
+        let heading = hasSavedResult ? "上次结果 · " + phase : phase
         if total > 0 {
             let complete = min(total, max(0, done))
-            status.text = "\(phase) · \(complete) / \(total) · 剩余 \(total - complete)"
+            status.text = "\(heading) · \(complete) / \(total) · 剩余 \(total - complete)"
             spinner.stopAnimating()
             bar.isHidden = false
             bar.progress = Float(complete) / Float(total)
         } else {
-            status.text = phase
+            status.text = heading
             bar.isHidden = true
             spinner.startAnimating()
         }
@@ -2477,7 +2498,7 @@ private final class AppleDuplicateCardsController: UIViewController, UICollectio
         taskButton.isEnabled = true
         selectionButton.title = selecting ? "完成" : "选择"
         deleteButton.isEnabled = !(collection.indexPathsForSelectedItems ?? []).isEmpty
-        navigationItem.rightBarButtonItems = groups.isEmpty || job != nil ? [taskButton]
+        navigationItem.rightBarButtonItems = groups.isEmpty || job != nil || !canManageResults ? [taskButton]
             : selecting ? [selectionButton, deleteButton] : [selectionButton, taskButton]
     }
 
@@ -2489,7 +2510,7 @@ private final class AppleDuplicateCardsController: UIViewController, UICollectio
     }
 
     @objc private func deleteSelected() {
-        guard job == nil, selecting, let paths = collection.indexPathsForSelectedItems, !paths.isEmpty else { return }
+        guard job == nil, canManageResults, selecting, let paths = collection.indexPathsForSelectedItems, !paths.isEmpty else { return }
         let assets = paths.map { groups[$0.section].items[$0.item] }
         let identifiers = Set(assets.map(\.localIdentifier))
         guard !groups.contains(where: { $0.items.allSatisfy { identifiers.contains($0.localIdentifier) } }) else {
@@ -2501,6 +2522,11 @@ private final class AppleDuplicateCardsController: UIViewController, UICollectio
             guard let self else { return }
             do {
                 _ = try await PhotoSyncLibrary(storage: self.storage).deleteSystemOriginals(assets, lease: self.lease)
+                self.groups = self.groups.compactMap { group in
+                    let members = group.items.filter { !identifiers.contains($0.localIdentifier) }
+                    guard members.count >= 2, self.mode == .exact || members.count == group.items.count else { return nil }
+                    return (members, group.video)
+                }
                 self.start(reuseSaved: false)
             } catch {
                 self.status.text = mediaFailure193(error)

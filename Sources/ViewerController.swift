@@ -16,6 +16,10 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private var privateLive193: AVPlayer?
     private var privateLiveObservation193: NSKeyValueObservation?
     private let stage = UIView()
+    private let photoBackdrop = UIImageView()
+    private let backdropQueue = DispatchQueue(label: "com.nocturne.viewer-backdrop", qos: .userInitiated)
+    private var pendingBackdrop: DispatchWorkItem?
+    private var backdropAssetID: String?
     private let zoom = UIScrollView(), media = UIView(), image = UIImageView(), precision = UIImageView(), playerLayer = AVPlayerLayer()
     private let chrome = UIView(), controls = UIView(), actions = UIStackView(), timeline = FineTimeline122(), facts = UILabel()
     private var strip: UICollectionView!, play: UIButton!, favorite: UIButton!
@@ -85,6 +89,10 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         super.viewDidLoad()
         view.backgroundColor = UIColor(white: 0.12, alpha: 1)
         modalPresentationCapturesStatusBarAppearance = true
+        photoBackdrop.contentMode = .scaleAspectFill
+        photoBackdrop.clipsToBounds = true
+        photoBackdrop.alpha = 0.74
+        view.addSubview(photoBackdrop)
         immersionShade.backgroundColor = .black; immersionShade.alpha = 0; immersionShade.isUserInteractionEnabled = false
         view.addSubview(immersionShade)
         zoom.contentInsetAdjustmentBehavior = .never; zoom.minimumZoomScale = 1; zoom.maximumZoomScale = 8; zoom.delegate = self; zoom.showsHorizontalScrollIndicator = false; zoom.showsVerticalScrollIndicator = false
@@ -151,11 +159,13 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(holdSpeed(_:))); hold.minimumPressDuration = 0.24; hold.allowableMovement = 18; hold.delegate = self; zoom.addGestureRecognizer(hold)
         speedHint.font = .systemFont(ofSize: 13, weight: .semibold); speedHint.textColor = .white; speedHint.textAlignment = .center; speedHint.backgroundColor = UIColor(white: 0, alpha: 0.45); speedHint.layer.cornerRadius = 14; speedHint.clipsToBounds = true; speedHint.isHidden = true; view.addSubview(speedHint)
         NotificationCenter.default.addObserver(self, selector: #selector(backgrounded), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(restorePhotoBackdrop), name: UIApplication.didBecomeActiveNotification, object: nil)
         show(selected, count: false)
     }
     private func styleChromeButton(_ button: UIButton, symbol: String) {
         button.layer.cornerRadius = 24
-        button.backgroundColor = UIColor(white: 0.12, alpha: 0.52)
+        let glassTint = UIColor(white: 0.16, alpha: 1)
+        button.backgroundColor = glassTint.withAlphaComponent(0.88)
         button.tintColor = .white
         let iconStyle = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
         let icon = UIImage(systemName: symbol, withConfiguration: symbol == "heart" ? nil : iconStyle)?
@@ -163,8 +173,10 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         if #available(iOS 15, *) {
             var configuration = UIButton.Configuration.plain()
             if #available(iOS 26, *) {
-                configuration = .glass()
-                configuration.baseBackgroundColor = UIColor(white: 0.12, alpha: 0.36)
+                configuration = .prominentGlass()
+                button.overrideUserInterfaceStyle = .dark
+                button.tintColor = glassTint
+                configuration.baseBackgroundColor = glassTint
                 button.backgroundColor = .clear
             }
             configuration.image = icon
@@ -195,6 +207,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         let stageBottom = controls.isHidden ? view.bounds.height - safe.bottom : controls.frame.minY - (photo && showStrip ? 8 : 0)
         stage.frame = CGRect(x: safe.left, y: 0, width: width, height: max(1, stageBottom))
         if immersive { stage.frame = view.bounds }
+        photoBackdrop.frame = view.bounds
         immersionShade.frame = view.bounds
         zoom.frame = stage.bounds
         if zoom.zoomScale == 1 {
@@ -246,15 +259,20 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         precision.isHidden = true
         let asset = assets[index], id = asset.localIdentifier
         GalleryWorkBudget.prioritizeInteraction(for: 1.4)
+        if let poster = image.image { updatePhotoBackdrop(poster) }
         if image.image == nil {
             selectedScreenRequest = repository.visiblePreview(asset) { [weak self] poster in
                 guard let self, self.generation == token, self.image.image == nil else { return }
                 self.image.image = poster
+                self.updatePhotoBackdrop(poster)
             }
         }
         view.setNeedsLayout()
         if count { storage.update { state in var record = state.records[id] ?? MediaRecord(); record.viewed(); state.records[id] = record } }
-        repository.thumbnail(asset, pixels: posterOnly ? 160 : 480) { [weak self] thumb in guard let self = self, self.generation == token else { return }; if !self.fullReady193, let thumb = thumb { self.image.image = thumb }
+        repository.thumbnail(asset, pixels: posterOnly ? 160 : 480) { [weak self] thumb in
+            guard let self, self.generation == token, let thumb else { return }
+            if !self.fullReady193 { self.image.image = thumb }
+            self.updatePhotoBackdrop(thumb)
         }
         let video = asset.mediaType == .video
         updateLiveButton199(asset.mediaSubtypes.contains(.photoLive))
@@ -290,6 +308,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                 if let result {
                     self.fullReady193 = true
                     self.image.image = result
+                    self.updatePhotoBackdrop(result)
                 }
             }
         }
@@ -675,6 +694,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                 let poster = pagePosterIndex == destination ? pagePoster.image : nil
                 image.layer.removeAllAnimations()
                 image.image = poster
+            updatePhotoBackdrop(poster)
                 // Invalidate the old asset and switch every media layer before returning it to center.
                 show(destination, keepingPoster: poster != nil)
                 media.layer.removeAllAnimations()
@@ -768,6 +788,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     }
     @objc private func close() {
         guard !closing199 else { return }; closing199 = true
+        pendingBackdrop?.cancel()
         stripCommit?.cancel()
         selectedOriginalWork?.cancel()
         repository.manager.cancelImageRequest(selectedScreenRequest)
@@ -954,11 +975,13 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         if let cell = strip.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaCell,
            cell.represented == asset.localIdentifier, let poster = cell.image.image {
             image.image = poster
+            updatePhotoBackdrop(poster)
         } else {
             image.image = nil
             selectedScreenRequest = repository.visiblePreview(asset) { [weak self] poster in
                 guard let self, self.generation == token else { return }
                 if !self.fullReady193 { self.image.image = poster }
+                self.updatePhotoBackdrop(poster)
             }
         }
         updateLiveButton199(asset.mediaSubtypes.contains(.photoLive))
@@ -972,12 +995,46 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                 self.request = self.repository.fullImage(asset, size: size, screenOnly: true) { [weak self] photo in
                     guard let self, self.generation == token, let photo else { return }
                     self.fullReady193 = true; self.image.image = photo
+                    self.updatePhotoBackdrop(photo)
                 }
             }
             stripCommit = sharpen
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.095, execute: sharpen)
         }
     }
+    private func updatePhotoBackdrop(_ poster: UIImage) {
+        guard !closing199, assets.indices.contains(selected),
+              UIApplication.shared.applicationState != .background else { return }
+        let id = assets[selected].localIdentifier
+        guard backdropAssetID != id else { return }
+        pendingBackdrop?.cancel()
+        backdropAssetID = id
+        let radius = min(36, max(20, storage.state.settings.blurRadius))
+        let work = DispatchWorkItem { [weak self] in
+            let blurred = PhotoBlur120.render(poster, radius: radius)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.backdropAssetID == id, !self.closing199 else { return }
+                self.pendingBackdrop = nil
+                guard self.assets.indices.contains(self.selected), self.assets[self.selected].localIdentifier == id,
+                      let blurred else {
+                    self.backdropAssetID = nil
+                    return
+                }
+                UIView.transition(with: self.photoBackdrop,
+                                  duration: self.storage.state.settings.reducedMotion || UIAccessibility.isReduceMotionEnabled ? 0 : 0.15,
+                                  options: [.transitionCrossDissolve, .beginFromCurrentState, .allowUserInteraction]) {
+                    self.photoBackdrop.image = blurred
+                }
+            }
+        }
+        pendingBackdrop = work
+        backdropQueue.asyncAfter(deadline: .now() + (stripPreview ? 0.032 : 0), execute: work)
+    }
+
+    @objc private func restorePhotoBackdrop() {
+        if let poster = image.image { updatePhotoBackdrop(poster) }
+    }
+
     private func updateLiveButton199(_ available: Bool) {
         guard let button = liveButton199, liveAvailable199 != available else { return }
         let initial = liveAvailable199 == nil
@@ -1005,8 +1062,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         show(selected, centerStrip: false, keepingPoster: true)
     }
     private func time(_ value: Double) -> String { let seconds = value.isFinite ? max(0, Int(value)) : 0; return String(format: "%02d:%02d", seconds / 60, seconds % 60) }
-    @objc private func backgrounded() { stripCommit?.cancel(); privateLiveObservation193?.invalidate(); privateLiveObservation193 = nil; privateLive193?.pause(); privateLive193 = nil; playerLayer.player = player; playerLayer.opacity = 1; liveHolding193 = false; repository.manager.cancelImageRequest(liveRequest193); live193.stopPlayback(); live193.livePhoto = nil; live193.alpha = 0; player?.pause(); holding = false; updatePlayIcon() }
-    deinit { stripCommit?.cancel(); stopPlayer(); fade?.cancel(); NotificationCenter.default.removeObserver(self) }
+    @objc private func backgrounded() { pendingBackdrop?.cancel(); pendingBackdrop = nil; backdropAssetID = nil; photoBackdrop.layer.removeAllAnimations(); photoBackdrop.image = nil; stripCommit?.cancel(); privateLiveObservation193?.invalidate(); privateLiveObservation193 = nil; privateLive193?.pause(); privateLive193 = nil; playerLayer.player = player; playerLayer.opacity = 1; liveHolding193 = false; repository.manager.cancelImageRequest(liveRequest193); live193.stopPlayback(); live193.livePhoto = nil; live193.alpha = 0; player?.pause(); holding = false; updatePlayIcon() }
+    deinit { pendingBackdrop?.cancel(); stripCommit?.cancel(); stopPlayer(); fade?.cancel(); NotificationCenter.default.removeObserver(self) }
 }
 
 // Accumulate every touch delta before quantization, including sub-frame movements.
