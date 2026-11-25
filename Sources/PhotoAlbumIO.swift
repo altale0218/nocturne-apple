@@ -164,7 +164,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
     }
 
     static func prepare(storage: SecureStorage, selected: PhotoSyncLibrary.Selection, namespace: String,
-                        allowICloud: Bool, lease: Int, reusing prior: PhotoAlbumSource? = nil,
+                        allowICloud: Bool, lease: Int, reusing prior: PhotoAlbumSource? = nil, gentle: Bool = false,
                         progress: (Int, Int) -> Void) async throws -> PhotoAlbumSource {
         let library = PhotoSyncLibrary(storage: storage)
         let archive = XiaomiOriginalArchive(storage: storage, lease: lease)
@@ -179,6 +179,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
             @Sendable func inspect(_ offset: Int) async throws -> (Int, Row?) {
                 try Task.checkCancellation()
                 try storage.validateResourceLease193(lease)
+                if gentle { try await GalleryWorkBudget.waitForAnalysisWindow() }
                 let asset = assets[offset]
                 do {
                     let id = wireIdentifier(namespace: namespace, localIdentifier: asset.localIdentifier)
@@ -211,7 +212,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
                     return (offset, nil)
                 }
             }
-            var next = min(allowICloud ? 2 : 3, assets.count), checked = 0
+            var next = min(gentle ? 1 : allowICloud ? 2 : 3, assets.count), checked = 0
             for offset in 0..<next { workers.addTask { try await inspect(offset) } }
             while let (offset, row) = try await workers.next() {
                 ordered[offset] = row
@@ -222,7 +223,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
                     workers.addTask { try await inspect(offset) }
                 }
                 checked += 1
-                if checked == assets.count || checked % 20 == 0 { progress(checked, assets.count) }
+                if checked == 1 || checked == assets.count || checked % 20 == 0 { progress(checked, assets.count) }
             }
         }
         let rows = ordered.compactMap { $0 }
@@ -784,6 +785,17 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
 
 /// Exact matches use native original resources. Thumbnail fingerprints only produce suggestions.
 enum PhotoAlbumDuplicates {
+    enum Mode {
+        case exact, similar
+
+        var title: String {
+            switch self {
+            case .exact: return "重复项目"
+            case .similar: return "相似项目"
+            }
+        }
+    }
+
     struct Fingerprint {
         let tone: UInt64
         let edge: UInt64
@@ -829,7 +841,8 @@ enum PhotoAlbumDuplicates {
         let approximateIncomplete: Bool
     }
 
-    static func groups(_ entries: [Entry], unavailable: Int) throws -> Results {
+    static func groups(_ entries: [Entry], unavailable: Int,
+                       progress: (Int, Int) -> Void = { _, _ in }) throws -> Results {
         var exact: [String: [Entry]] = [:], representatives: [Entry] = []
         for entry in entries {
             try Task.checkCancellation()
@@ -846,12 +859,14 @@ enum PhotoAlbumDuplicates {
             }
         }
         representatives.sort { $0.index < $1.index }
+        progress(0, representatives.count)
 
         // Seven bands guarantee a candidate for any tone hash within six differing bits.
         var bands: [Int: [Int]] = [:], candidates: [[Entry]] = []
         var incomplete = false, comparisons = 0
-        for entry in representatives {
+        for (offset, entry) in representatives.enumerated() {
             try Task.checkCancellation()
+            if offset > 0 && offset % 32 == 0 { progress(offset, representatives.count) }
             guard let hash = entry.footprint else { incomplete = true; continue }
             let keys = (0..<7).map { band -> Int in
                 let bits = band == 6 ? 10 : 9
@@ -883,6 +898,7 @@ enum PhotoAlbumDuplicates {
                 else { incomplete = true }
             }
         }
+        progress(representatives.count, representatives.count)
         for candidate in candidates where candidate.count > 1 {
             output.append(Group(exact: false, members: candidate.map(\.index), video: candidate[0].video))
         }
@@ -909,6 +925,7 @@ enum PhotoAlbumDuplicates {
         let result: Results
         let unreadable: [Int]
         let visualUnavailable: [Int]
+        var savedAt: Date? = nil
 
         func matches(_ stamp: Data, count: Int) -> Bool {
             self.stamp == stamp && result.groups.allSatisfy { group in
@@ -932,9 +949,12 @@ enum PhotoAlbumDuplicates {
     }
 
     static func scan(storage: SecureStorage, albumID: String, lease: Int, reuseSaved: Bool = true,
-                     progress: (String, Int, Int) -> Void) async throws -> (assets: [PHAsset], result: Results, unreadable: [Int], visualUnavailable: [Int]) {
+                     gentle: Bool = false, progress: (String, Int, Int) -> Void) async throws -> (assets: [PHAsset], result: Results, unreadable: [Int], visualUnavailable: [Int]) {
         let library = PhotoSyncLibrary(storage: storage)
+        if gentle { try await GalleryWorkBudget.waitForAnalysisWindow() }
+        progress("读取相册清单", 0, 0)
         let selected = try library.albumContents(albumID, lease: lease)
+        progress("核对上次检查记录", 0, 0)
         let stamp = try revision(selected)
         let key = AppleSyncTransport.hash("duplicate-review/v2/" + albumID)
         if reuseSaved,
@@ -942,20 +962,25 @@ enum PhotoAlbumDuplicates {
            let decoded = try? (payload as NSData).decompressed(using: .lzfse) as Data,
            let saved = try? JSONDecoder().decode(SavedReview.self, from: decoded),
            saved.matches(stamp, count: selected.visible.count),
-           saved.unreadable.isEmpty, saved.visualUnavailable.isEmpty, !saved.result.approximateIncomplete {
+           (saved.unreadable.isEmpty && saved.visualUnavailable.isEmpty && !saved.result.approximateIncomplete) ||
+           (saved.savedAt.map { Date().timeIntervalSince($0) < 24 * 60 * 60 } ?? false) {
             try storage.validateResourceLease193(lease)
             try Task.checkCancellation()
             return (selected.visible, saved.result, saved.unreadable, saved.visualUnavailable)
         }
+        let assetCount = selected.visible.count
+        let originalsPhase = "核验原片"
+        progress(originalsPhase, 0, assetCount)
         let source = try await PhotoAlbumSource.prepare(storage: storage, selected: selected,
-                namespace: "review/" + albumID, allowICloud: false, lease: lease) { done, total in
-            progress("核验原片", done, total)
+                namespace: "review/" + albumID, allowICloud: false, lease: lease, gentle: gentle) { done, total in
+            progress(originalsPhase, done, total)
         }
         let assets = selected.visible
         let byIdentifier = Dictionary(source.rows.map { ($0.asset.localIdentifier, $0.manifest.key) }, uniquingKeysWith: { first, _ in first })
         let raw = assets.map { byIdentifier[$0.localIdentifier] }
         let work = visualWorkItems(raw)
         let images = PHImageManager.default()
+        progress("提取预览指纹", 0, assetCount)
         let entries = try await withThrowingTaskGroup(of: [Entry].self) { workers in
             @Sendable func make(_ indexes: [Int]) async throws -> [Entry] {
                 var representativeFound = false
@@ -965,6 +990,7 @@ enum PhotoAlbumDuplicates {
                     try Task.checkCancellation()
                     try storage.validateResourceLease193(lease)
                     let asset = assets[index]
+                    if gentle { try await GalleryWorkBudget.waitForAnalysisWindow() }
                     let footprint = representativeFound ? nil : await thumbnail(asset, images: images)
                     if footprint != nil { representativeFound = true }
                     entries.append(Entry(index: index, raw: raw[index], footprint: footprint,
@@ -973,7 +999,7 @@ enum PhotoAlbumDuplicates {
                 }
                 return entries
             }
-            var next = min(3, work.count), reported = 0, entries: [Entry] = []
+            var next = min(gentle ? 1 : 3, work.count), reported = 0, entries: [Entry] = []
             for index in 0..<next { workers.addTask { try await make(work[index]) } }
             while let batch = try await workers.next() {
                 entries.append(contentsOf: batch)
@@ -982,26 +1008,28 @@ enum PhotoAlbumDuplicates {
                     next += 1
                     workers.addTask { try await make(work[index]) }
                 }
-                if entries.count == assets.count || entries.count >= reported + 40 {
+                if reported == 0 || entries.count == assets.count || entries.count >= reported + 32 {
                     reported = entries.count
-                    progress("匹配相似项目", entries.count, assets.count)
+                    progress("提取预览指纹", entries.count, assets.count)
                 }
             }
             return entries.sorted { $0.index < $1.index }
         }
-        progress("比较相似指纹", 0, max(1, entries.count))
-        let result = try groups(entries, unavailable: source.unavailable)
-        progress("比较相似指纹", max(1, entries.count), max(1, entries.count))
+        if gentle { try await GalleryWorkBudget.waitForAnalysisWindow() }
+        let result = try groups(entries, unavailable: source.unavailable) { done, total in
+            progress("比较相似指纹", done, total)
+        }
         let visualUnavailable = work.compactMap { batch -> Int? in
             guard !batch.contains(where: { entries[$0].footprint != nil }) else { return nil }
             return batch.first
         }
         let unreadable = entries.filter { $0.raw == nil }.map(\.index)
         try Task.checkCancellation()
+        progress("保存检查结果", 0, 0)
         let current = try library.albumContents(albumID, lease: lease)
         guard try revision(current) == stamp else { throw MediaError193.changed }
         let report = SavedReview(stamp: stamp, result: result, unreadable: unreadable,
-                                 visualUnavailable: visualUnavailable)
+                                 visualUnavailable: visualUnavailable, savedAt: Date())
         let encoded = try JSONEncoder().encode(report)
         let compressed = try (encoded as NSData).compressed(using: .lzfse) as Data
         try storage.writeAlbumSyncRecord(compressed, name: key, lease: lease, duplicateReview: true)

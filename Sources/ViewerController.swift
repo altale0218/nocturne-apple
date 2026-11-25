@@ -58,6 +58,10 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private let immersionShade = UIView()
     private let topFrost = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
     private var openingMore = false
+    private var selectedScreenRequest = PHInvalidImageRequestID
+    private var selectedOriginalWork: DispatchWorkItem?
+    private var stripRequests: [ObjectIdentifier: PHImageRequestID] = [:]
+    private let stripBlurQueue = DispatchQueue(label: "com.nocturne.viewer-backdrop", qos: .userInitiated)
     private var unzoomedMediaInsets = UIEdgeInsets.zero
     private var stripCommit: DispatchWorkItem?
     private var stripPreview = false
@@ -226,7 +230,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         speedHint.frame = CGRect(x: max(safe.left + 12, view.bounds.midX - 130), y: max(safe.top + 70, controls.frame.minY - 42), width: min(260, width - 24), height: 32)
         updateMark()
     }
-    private func show(_ index: Int, count: Bool = true, centerStrip: Bool = true, posterOnly: Bool = false, keepingPoster: Bool = false, replacingPage: Bool = false) {
+    private func show(_ index: Int, count: Bool = true, centerStrip: Bool = true, posterOnly: Bool = false, keepingPoster: Bool = false) {
         guard !closing199, assets.indices.contains(index) else { return }
         if !posterOnly { stripCommit?.cancel(); stripPreview = false }
         let reuseSharpImage = keepingPoster && index == selected && fullReady193 && assets[index].mediaType == .image
@@ -234,6 +238,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         generation += 1; let token = generation; selected = index; fullReady193 = reuseSharpImage
         backdropWork?.cancel()
         adjacentPreview?.cancel()
+        selectedOriginalWork?.cancel()
+        repository.manager.cancelImageRequest(selectedScreenRequest)
         holding = false; holdLocked = false; speedHint.isHidden = true; rate = baseRate; media.transform = .identity
         stopPlayer(); repository.manager.cancelImageRequest(request)
         image.layer.removeAllAnimations()
@@ -245,6 +251,13 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         precision.image = nil
         precision.isHidden = true
         let asset = assets[index], id = asset.localIdentifier
+        GalleryWorkBudget.prioritizeInteraction(for: 1.4)
+        if image.image == nil {
+            selectedScreenRequest = repository.visiblePreview(asset) { [weak self] poster in
+                guard let self, self.generation == token, self.image.image == nil else { return }
+                self.image.image = poster
+            }
+        }
         view.setNeedsLayout()
         if count { storage.update { state in var record = state.records[id] ?? MediaRecord(); record.viewed(); state.records[id] = record } }
         repository.thumbnail(asset, pixels: posterOnly ? 160 : 480) { [weak self] thumb in guard let self = self, self.generation == token else { return }; if !self.fullReady193, let thumb = thumb { self.image.image = thumb }
@@ -267,14 +280,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             cell.contentView.layer.borderWidth = strip.indexPath(for: cell)?.item == index ? 2 : 0
         }
         if posterOnly { return }
-        let preload = DispatchWorkItem { [weak self] in
-            guard let self = self, self.generation == token, !self.closing199 else { return }
-            for adjacent in [index - 1, index + 1] where self.assets.indices.contains(adjacent) {
-                self.repository.thumbnail(self.assets[adjacent], pixels: 480) { _ in }
-            }
-        }
-        adjacentPreview = preload
-        DispatchQueue.main.async(execute: preload)
+
         if video {
             request = repository.video(asset) { [weak self] item in
                 guard let self = self, self.generation == token, let item = item else { return }
@@ -296,23 +302,50 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                 self.initialPreviewReady = false; self.updateMark()
             }
         } else if !reuseSharpImage {
-            let scale = view.window?.screen.scale ?? UIScreen.main.scale
-            request = repository.fullImage(asset, size: CGSize(width: max(600, stage.bounds.width * scale), height: max(600, stage.bounds.height * scale))) { [weak self] result in guard let self = self, self.generation == token else { return }; if let result = result {
-                self.fullReady193 = true
-                if replacingPage { self.image.image = result }
-                else {
-                    UIView.transition(with: self.image, duration: self.storage.state.settings.reducedMotion ? 0 : 0.16, options: [.transitionCrossDissolve, .beginFromCurrentState, .allowUserInteraction]) { self.image.image = result }
+            request = repository.fullImage(asset, size: photoRequestSize, screenOnly: true, allowNetwork: true) { [weak self] result in
+                guard let self, self.generation == token else { return }
+                if let result {
+                    self.fullReady193 = true
+                    self.image.image = result
                 }
-            } }
+            }
         }
-        let preloadScale = view.window?.screen.scale ?? UIScreen.main.scale
-        repository.prefetchAdjacent193(assets, selected: index, size: CGSize(width: max(600, stage.bounds.width * preloadScale), height: max(600, stage.bounds.height * preloadScale)))
+        let preload = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == token, !self.closing199 else { return }
+            self.repository.prefetchAdjacent193(self.assets, selected: index)
+        }
+        adjacentPreview = preload
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: preload)
         if centerStrip {
-            strip.reloadData(); strip.layoutIfNeeded()
+            strip.layoutIfNeeded()
             if strip.bounds.width > 0 { strip.scrollToItem(at: IndexPath(item: index, section: 0), at: .centeredHorizontally, animated: false) }
         }
         updateFacts(); updatePlayIcon(); updateMark(); updateNativeMenu193(); activate()
     }
+    private var photoRequestSize: CGSize {
+        let scale = view.window?.screen.scale ?? UIScreen.main.scale
+        let bounds = stage.bounds.isEmpty ? view.bounds : stage.bounds
+        return CGSize(width: max(600, bounds.width * scale), height: max(600, bounds.height * scale))
+    }
+
+    private func requestOriginalOnZoom() {
+        guard assets.indices.contains(selected), !closing199, assets[selected].mediaType == .image else { return }
+        selectedOriginalWork?.cancel()
+        let token = generation
+        let asset = assets[selected]
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == token, self.zoom.zoomScale > 1.12 else { return }
+            self.repository.manager.cancelImageRequest(self.request)
+            self.request = self.repository.fullImage(asset, size: self.photoRequestSize, allowNetwork: true) { [weak self] photo in
+                guard let self, self.generation == token, let photo else { return }
+                self.fullReady193 = true
+                self.image.image = photo
+            }
+        }
+        selectedOriginalWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
+
     private func updateFacts() {
         let asset = assets[selected], p = storage.state.settings, record = storage.state.records[asset.localIdentifier]
         var values: [String] = []
@@ -544,6 +577,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             guard let self, !self.closing199 else { return }
             if success, let index = self.assets.firstIndex(where: { $0.localIdentifier == asset.localIdentifier }) {
                 self.assets.remove(at: index)
+                self.strip.reloadData()
             }
             if self.assets.isEmpty { self.close() }
             else { self.show(min(self.selected, self.assets.count - 1), count: false) }
@@ -659,7 +693,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                 image.layer.removeAllAnimations()
                 image.image = poster
                 // Invalidate the old asset and switch every media layer before returning it to center.
-                show(destination, keepingPoster: poster != nil, replacingPage: true)
+                show(destination, keepingPoster: poster != nil)
                 media.layer.removeAllAnimations()
                 media.transform = .identity
                 view.layoutIfNeeded()
@@ -752,6 +786,9 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     @objc private func close() {
         guard !closing199 else { return }; closing199 = true
         stripCommit?.cancel()
+        selectedOriginalWork?.cancel()
+        repository.manager.cancelImageRequest(selectedScreenRequest)
+        repository.cancelAdjacent193()
         let photo = image.image ?? openingImage199
         let start = mediaFrame199()
         let target = assets.indices.contains(selected) ? returnFrame199?(assets[selected].localIdentifier, view) : nil
@@ -845,19 +882,37 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         player?.pause(); playerLayer.player = nil; player = nil
     }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { scrollView === zoom ? media : nil }
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        if scrollView === zoom, scale > 1.12 { requestOriginalOnZoom() }
+    }
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { assets.count }
     func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: MediaCell.reuse, for: path) as! MediaCell, asset = assets[path.item], id = asset.localIdentifier
         cell.represented = id; cell.protectedBadge193.isHidden = true; cell.showName = false; cell.facts.isHidden = true; cell.videoIcon.isHidden = asset.mediaType != .video; cell.contentView.layer.cornerRadius = 8
         cell.contentView.layer.borderWidth = path.item == selected ? 2 : 0; cell.contentView.layer.borderColor = Theme.blue.cgColor
-        repository.thumbnail(asset, pixels: 160) { [weak cell] image in if cell?.represented == id { cell?.image.image = image } }; return cell
+        let key = ObjectIdentifier(cell)
+        if let old = stripRequests.removeValue(forKey: key) { repository.manager.cancelImageRequest(old) }
+        let request = repository.visiblePreview(asset) { [weak cell] image in
+            if cell?.represented == id { cell?.image.image = image }
+        }
+        if request != PHInvalidImageRequestID { stripRequests[key] = request }
+        return cell
+    }
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if let request = stripRequests.removeValue(forKey: ObjectIdentifier(cell)) {
+            repository.manager.cancelImageRequest(request)
+        }
     }
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt path: IndexPath) {
         if path.item != selected { stripFeedback199.selectionChanged(); show(path.item) }
         else if stripPreview { finishStripSelection() }
     }
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        if scrollView === strip { stripFeedback199.prepare() }
+        if scrollView === strip {
+            GalleryWorkBudget.prioritizeInteraction()
+            repository.cancelAdjacent193()
+            stripFeedback199.prepare()
+        }
     }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
                                    targetContentOffset: UnsafeMutablePointer<CGPoint>) {
@@ -890,8 +945,11 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         guard !assets.isEmpty, !closing199 else { return }
         let index = min(assets.count - 1, max(0, Int((strip.contentOffset.x / (stripItemWidth + stripSpacing)).rounded())))
         guard index != selected else { return }
+        GalleryWorkBudget.prioritizeInteraction()
         stripCommit?.cancel()
+        selectedOriginalWork?.cancel()
         repository.manager.cancelImageRequest(request)
+        repository.manager.cancelImageRequest(selectedScreenRequest)
         backdropWork?.cancel()
         if !stripPreview {
             stripCommit?.cancel()
@@ -917,8 +975,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             refreshStripBackdrop(poster, generation: token)
         } else {
             image.image = nil
-            repository.thumbnail(asset, pixels: 160) { [weak self] poster in
-                guard let self, self.generation == token, let poster else { return }
+            selectedScreenRequest = repository.visiblePreview(asset) { [weak self] poster in
+                guard let self, self.generation == token else { return }
                 if !self.fullReady193 { self.image.image = poster }
                 self.refreshStripBackdrop(poster, generation: token)
             }
@@ -931,7 +989,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                 let scale = self.view.window?.screen.scale ?? UIScreen.main.scale
                 let size = CGSize(width: max(600, self.stage.bounds.width * scale),
                                   height: max(600, self.stage.bounds.height * scale))
-                self.request = self.repository.fullImage(asset, size: size) { [weak self] photo in
+                self.request = self.repository.fullImage(asset, size: size, screenOnly: true) { [weak self] photo in
                     guard let self, self.generation == token, let photo else { return }
                     self.fullReady193 = true; self.image.image = photo
                 }
@@ -951,7 +1009,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             }
         }
         backdropWork = work
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.038, execute: work)
+        stripBlurQueue.asyncAfter(deadline: .now() + 0.038, execute: work)
     }
     private func updateLiveButton199(_ available: Bool) {
         guard let button = liveButton199, liveAvailable199 != available else { return }

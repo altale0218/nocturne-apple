@@ -5,11 +5,14 @@ import AVFoundation
 final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
     let storage: SecureStorage
     let manager = PHCachingImageManager()
+    private let preparationImages = PHImageManager()
     let memory = NSCache<NSString, UIImage>()
     private let viewerMemory193 = NSCache<NSString, UIImage>()
     private var adjacentRequests193: [PHImageRequestID] = []
     private var importing193: PrivateImport193?
     private var restoring193: PrivateRestore193?
+    private let viewerDecode = DispatchQueue(label: "com.nocturne.viewer-images", qos: .userInitiated)
+    private let inventory = DispatchQueue(label: "com.nocturne.cache-inventory", qos: .utility)
     private let disk = DispatchQueue(label: "com.nocturne.thumbnail-cache", qos: .utility)
     private(set) var assets: [MediaAsset193] = []
     private var result: PHFetchResult<PHAsset>?
@@ -103,7 +106,11 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
     }
     @discardableResult
     func visiblePreview(_ asset: MediaAsset193, completion: @escaping (UIImage) -> Void) -> PHImageRequestID {
-        guard let native = asset.native else { return PHInvalidImageRequestID }
+        let key = (Self.thumbnailIdentifier(asset) + "/screen-preview") as NSString
+        if let cached = memory.object(forKey: key) { completion(cached); return PHInvalidImageRequestID }
+        guard let native = asset.native else {
+            return thumbnail(asset, pixels: 192) { if let image = $0 { completion(image) } }
+        }
         let token = epoch
         let options = PHImageRequestOptions()
         options.deliveryMode = .fastFormat
@@ -113,7 +120,8 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
                                     contentMode: .aspectFit, options: options) { [weak self] image, info in
             guard let image, info?[PHImageCancelledKey] as? Bool != true else { return }
             DispatchQueue.main.async {
-                guard self?.epoch == token else { return }
+                guard let self, self.epoch == token else { return }
+                self.remember(image, key: key)
                 completion(image)
             }
         }
@@ -155,7 +163,7 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
                     return
                 }
                 guard let native = asset.native else { self.finishThumbnail(key, image: nil, token: token); return }
-                self.manager.requestImage(for: native, targetSize: CGSize(width: pixels, height: pixels), contentMode: .aspectFit, options: self.options()) { [weak self] image, info in
+                self.preparationImages.requestImage(for: native, targetSize: CGSize(width: pixels, height: pixels), contentMode: .aspectFit, options: self.options()) { [weak self] image, info in
                     guard (info?[PHImageResultIsDegradedKey] as? Bool) != true else { return }
                     DispatchQueue.main.async {
                         guard let self = self, self.epoch == token else { return }
@@ -194,9 +202,11 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
         }
         return CGSize(width: min(CGFloat(asset.pixelWidth), max(600, ceil(size.width))), height: min(CGFloat(asset.pixelHeight), max(600, ceil(size.height))))
     }
-    func fullImage(_ asset: MediaAsset193, size: CGSize, completion: @escaping (UIImage?) -> Void) -> PHImageRequestID {
+    func fullImage(_ asset: MediaAsset193, size: CGSize, screenOnly: Bool = false, allowNetwork: Bool = false, completion: @escaping (UIImage?) -> Void) -> PHImageRequestID {
         dispatchPrecondition(condition: .onQueue(.main))
-        let target = fullTarget193(asset, size: size), token = epoch
+        let target = screenOnly ? CGSize(width: max(600, ceil(size.width)), height: max(600, ceil(size.height)))
+            : fullTarget193(asset, size: size)
+        let token = epoch
         // Explicit intermediate types avoid Swift's overload-solving timeout on iPad.
         let identifier: String = asset.localIdentifier
         let modified: TimeInterval = asset.modificationDate?.timeIntervalSince1970 ?? 0
@@ -208,7 +218,7 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
         let key: NSString = cacheKey as NSString
         if let cached = viewerMemory193.object(forKey: key) { completion(cached); return PHInvalidImageRequestID }
         if let encrypted = asset.encrypted {
-            disk.async { [weak self] in
+            viewerDecode.async { [weak self] in
                 guard let self = self else { return }
                 let image = try? PrivateReader193(storage: self.storage, media: encrypted).image(pixels: Int(max(target.width, target.height)))
                 DispatchQueue.main.async { [weak self] in
@@ -220,11 +230,13 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
             return PHInvalidImageRequestID
         }
         guard let native = asset.native else { completion(nil); return PHInvalidImageRequestID }
-        let options = self.options(); options.deliveryMode = .highQualityFormat; options.resizeMode = .exact
+        let options = self.options()
+        options.isNetworkAccessAllowed = allowNetwork
+        options.resizeMode = screenOnly ? .fast : .exact
         return manager.requestImage(for: native, targetSize: target, contentMode: .aspectFit, options: options) { [weak self] image, info in
             guard (info?[PHImageResultIsDegradedKey] as? Bool) != true else { return }
             guard let image = image else { DispatchQueue.main.async { if self?.epoch == token { completion(nil) } }; return }
-            self?.disk.async { [weak self] in
+            self?.viewerDecode.async { [weak self] in
                 guard let self = self else { return }; let ready = self.decoded(image)
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self, self.epoch == token else { return }
@@ -234,13 +246,13 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
             }
         }
     }
-    private func cancelAdjacent193() { adjacentRequests193.forEach { manager.cancelImageRequest($0) }; adjacentRequests193.removeAll() }
-    func prefetchAdjacent193(_ values: [MediaAsset193], selected: Int, size: CGSize) {
+    func cancelAdjacent193() { adjacentRequests193.forEach { manager.cancelImageRequest($0) }; adjacentRequests193.removeAll() }
+    func prefetchAdjacent193(_ values: [MediaAsset193], selected: Int) {
         dispatchPrecondition(condition: .onQueue(.main)); cancelAdjacent193()
         for index in [selected - 1, selected + 1] where values.indices.contains(index) {
             let asset = values[index]
-            if asset.mediaType == .image { adjacentRequests193.append(fullImage(asset, size: size) { _ in }) }
-            else { thumbnail(asset, pixels: 640) { _ in } }
+            let request = visiblePreview(asset) { _ in }
+            if request != PHInvalidImageRequestID { adjacentRequests193.append(request) }
         }
     }
     func livePhoto193(_ asset: MediaAsset193, size: CGSize, completion: @escaping (PHLivePhoto?) -> Void) -> PHImageRequestID {
@@ -349,7 +361,7 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
         let retry = storage.state.thumbnailRetryAfter ?? [:]
         let directory = storage.root.appendingPathComponent("Cache", isDirectory: true)
         guard !snapshot.isEmpty else { progress?(1, ""); return }
-        disk.async { [weak self] in
+        inventory.async { [weak self] in
             let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
             let names = Set(files.compactMap { url -> String? in
                 guard url.pathExtension == "nct",
@@ -399,6 +411,10 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
         // Bounded preparation: 2 requests, never one decoder per asset in a large library.
         func lane() {
             guard token == epoch, next < list.count else { return }
+            if GalleryWorkBudget.isBusy {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: lane)
+                return
+            }
             let entry = list[next]; next += 1
             let item = entry.asset
             var completed = false
@@ -450,4 +466,29 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
         #endif
     }
     func lock() { endCacheActivity(); externalChange?.cancel(); externalChange = nil; epoch += 1; importing193?.cancel(); importing193 = nil; cancelAdjacent193(); viewerMemory193.removeAllObjects(); inFlight.removeAll(); manager.stopCachingImagesForAllAssets(); memory.removeAllObjects(); assets = []; result = nil }
+}
+
+/// Interactive requests temporarily take precedence over album maintenance.
+enum GalleryWorkBudget {
+    private static let lock = NSLock()
+    private static var busyUntil: TimeInterval = 0
+
+    static func prioritizeInteraction(for seconds: TimeInterval = 0.8) {
+        lock.lock()
+        busyUntil = max(busyUntil, ProcessInfo.processInfo.systemUptime + seconds)
+        lock.unlock()
+    }
+
+    static var isBusy: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return ProcessInfo.processInfo.systemUptime < busyUntil
+    }
+
+    static func waitForAnalysisWindow() async throws {
+        while isBusy || ProcessInfo.processInfo.isLowPowerModeEnabled ||
+            ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+    }
 }

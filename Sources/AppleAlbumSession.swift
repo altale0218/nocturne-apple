@@ -1779,7 +1779,7 @@ private final class AppleDuplicateComparisonController: UIPageViewController, UI
 }
 
 @MainActor
-private final class AppleDuplicateReviewTask {
+final class AppleDuplicateReviewTask {
     typealias Result = (assets: [PHAsset], result: PhotoAlbumDuplicates.Results, unreadable: [Int], visualUnavailable: [Int])
     typealias Progress = (String, Int, Int) -> Void
 
@@ -1794,13 +1794,15 @@ private final class AppleDuplicateReviewTask {
     private var activity: Any?
     private var latest: (String, Int, Int)?
     private var finished = false
+    private var interactive = false
     private var observers: [UUID: Progress] = [:]
     private(set) var task: Task<Result, Error>!
 
-    static func open(storage: SecureStorage, album: String, lease: Int, reuseSaved: Bool) -> AppleDuplicateReviewTask {
+    static func open(storage: SecureStorage, album: String, lease: Int, reuseSaved: Bool, automatic: Bool = false) -> AppleDuplicateReviewTask {
         let key = Key(storage: ObjectIdentifier(storage), album: album, lease: lease)
         if let current = running[key] { return current }
         let job = AppleDuplicateReviewTask()
+        job.interactive = !automatic
         running[key] = job
         job.background = UIApplication.shared.beginBackgroundTask(withName: "NocturneDuplicateReview") { [weak job] in
             Task { @MainActor in
@@ -1818,9 +1820,15 @@ private final class AppleDuplicateReviewTask {
                 job.endBackground()
             }
             do {
-                let report = try await PhotoAlbumDuplicates.scan(storage: storage, albumID: album, lease: lease, reuseSaved: reuseSaved) { phase, done, total in
-                    DispatchQueue.main.async { [weak job] in job?.publish(phase, done, total) }
+                let worker = Task.detached(priority: automatic ? .utility : .userInitiated) { [weak job] in
+                    try await PhotoAlbumDuplicates.scan(storage: storage, albumID: album, lease: lease,
+                                                        reuseSaved: reuseSaved, gentle: automatic) { phase, done, total in
+                        DispatchQueue.main.async { [weak job] in job?.publish(phase, done, total) }
+                    }
                 }
+                let report = try await withTaskCancellationHandler(
+                    operation: { try await worker.value }, onCancel: { worker.cancel() }
+                )
                 try Task.checkCancellation()
                 complete = report.result.unavailable == 0 && !report.result.approximateIncomplete && report.visualUnavailable.isEmpty
                 ending = complete ? "检查完成" : "有项目未能核验"
@@ -1834,6 +1842,7 @@ private final class AppleDuplicateReviewTask {
     }
 
     func observe(_ progress: @escaping Progress) -> UUID {
+        interactive = true
         let id = UUID()
         observers[id] = progress
         if let (phase, done, total) = latest { progress(phase, done, total) }
@@ -1846,7 +1855,7 @@ private final class AppleDuplicateReviewTask {
         guard !finished else { return }
         latest = (phase, done, total)
         for progress in observers.values { progress(phase, done, total) }
-        if #available(iOS 16.2, *) {
+        if interactive, #available(iOS 16.2, *) {
             let current = (activity as? NocturneTaskActivity) ?? NocturneTaskActivity(.duplicateReview)
             activity = current
             current.update(phase: phase, percent: total > 0 ? Int(Double(done) / Double(total) * 100) : nil,
@@ -2072,7 +2081,8 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
         stopThumbnailPrefetch()
         tableView.prefetchDataSource = nil
         visibleReviewProgress(phase: "准备检查原片", done: 0, total: 0)
-        reviewButton.image = UIImage(systemName: "xmark")
+        reviewButton.image = nil
+        reviewButton.title = "取消"
         reviewButton.accessibilityLabel = "取消检查"
         let job = AppleDuplicateReviewTask.open(storage: storage, album: album.identifier, lease: lease, reuseSaved: reuseSaved)
         reviewJob = job
@@ -2106,6 +2116,7 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
                 if !details.isEmpty && review?.isEmpty == false {
                     navigationItem.prompt = details.joined(separator: " · ")
                 }
+                reviewButton.title = nil
                 reviewButton.image = UIImage(systemName: scanOnOpen ? "arrow.clockwise" : "list.bullet")
                 reviewButton.accessibilityLabel = scanOnOpen ? "重新检查" : "返回相册项目"
                 tableView.reloadData()
@@ -2125,6 +2136,7 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
         empty.text = message
         tableView.backgroundView = empty
         tableView.reloadData()
+        reviewButton.title = nil
         reviewButton.image = UIImage(systemName: "arrow.clockwise")
         reviewButton.accessibilityLabel = "重新检查"
     }
@@ -2250,6 +2262,377 @@ private final class AppleAlbumAssetCell: UITableViewCell {
                 guard let self = self, self.identifier == key, var config = self.contentConfiguration as? UIListContentConfiguration else { return }
                 config.image = image
                 self.contentConfiguration = config
+            }
+        }
+    }
+}
+
+
+extension AppleDuplicateReviewTask {
+    static func startAutomatic(storage: SecureStorage, lease: Int) {
+        let permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let system = ProcessInfo.processInfo
+        guard (permission == .authorized || permission == .limited), !system.isLowPowerModeEnabled,
+              system.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return }
+        _ = open(storage: storage, album: PhotoSyncLibrary.Album.all.identifier,
+                 lease: lease, reuseSaved: true, automatic: true)
+    }
+}
+
+final class AppleDuplicateReviewMenu: UITableViewController {
+    private let storage: SecureStorage
+    private let lease: Int
+    private let modes: [PhotoAlbumDuplicates.Mode] = [.exact, .similar]
+
+    init(storage: SecureStorage, lease: Int) {
+        self.storage = storage
+        self.lease = lease
+        super.init(style: .insetGrouped)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "重复与相似项目"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(close))
+    }
+
+    @objc private func close() { dismiss(animated: true) }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { modes.count }
+    override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        let mode = modes[path.row]
+        cell.textLabel?.text = mode.title
+        cell.detailTextLabel?.text = mode == .exact ? "原片内容相同" : "画面相近，可逐组对比"
+        cell.detailTextLabel?.textColor = .secondaryLabel
+        cell.accessoryType = .disclosureIndicator
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
+        tableView.deselectRow(at: path, animated: true)
+        guard (try? storage.validateResourceLease193(lease)) != nil else { return }
+        navigationController?.pushViewController(
+            AppleDuplicateCardsController(storage: storage, lease: lease, mode: modes[path.row]), animated: true)
+    }
+}
+
+private final class AppleDuplicateCardsController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
+    private let storage: SecureStorage
+    private let lease: Int
+    private let mode: PhotoAlbumDuplicates.Mode
+    private let images = PHCachingImageManager()
+    private var groups: [(items: [PHAsset], video: Bool)] = []
+    private var job: AppleDuplicateReviewTask?
+    private var selecting = false
+    private let status = UILabel()
+    private let bar = UIProgressView(progressViewStyle: .default)
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private lazy var taskButton = UIBarButtonItem(title: "重新检查", style: .plain, target: self, action: #selector(toggleTask))
+    private lazy var selectionButton = UIBarButtonItem(title: "选择", style: .plain, target: self, action: #selector(toggleSelection))
+    private lazy var deleteButton = UIBarButtonItem(title: "删除", style: .plain, target: self, action: #selector(deleteSelected))
+    private lazy var collection = UICollectionView(frame: .zero, collectionViewLayout: Self.makeLayout())
+
+    init(storage: SecureStorage, lease: Int, mode: PhotoAlbumDuplicates.Mode) {
+        self.storage = storage
+        self.lease = lease
+        self.mode = mode
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = mode.title
+        view.backgroundColor = .systemGroupedBackground
+        status.font = .preferredFont(forTextStyle: .subheadline)
+        status.adjustsFontForContentSizeCategory = true
+        status.numberOfLines = 0
+        status.textColor = .secondaryLabel
+        bar.clipsToBounds = true
+        bar.layer.cornerRadius = 3
+        bar.heightAnchor.constraint(equalToConstant: 6).isActive = true
+        spinner.hidesWhenStopped = true
+        let heading = UIStackView(arrangedSubviews: [spinner, status])
+        heading.spacing = 10
+        heading.alignment = .center
+        let progress = UIStackView(arrangedSubviews: [heading, bar])
+        progress.axis = .vertical
+        progress.spacing = 8
+        progress.layoutMargins = UIEdgeInsets(top: 10, left: 18, bottom: 5, right: 18)
+        progress.isLayoutMarginsRelativeArrangement = true
+        collection.backgroundColor = .clear
+        collection.alwaysBounceVertical = true
+        collection.dataSource = self
+        collection.delegate = self
+        collection.register(AppleDuplicateTile.self, forCellWithReuseIdentifier: "duplicate-photo")
+        collection.register(AppleDuplicateCardHeading.self, forSupplementaryViewOfKind: "duplicate-heading", withReuseIdentifier: "heading")
+        let stack = UIStackView(arrangedSubviews: [progress, collection])
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: safe.topAnchor), stack.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: safe.leadingAnchor), stack.trailingAnchor.constraint(equalTo: safe.trailingAnchor)
+        ])
+        start(reuseSaved: true)
+    }
+
+    private static func makeLayout() -> UICollectionViewCompositionalLayout {
+        let layout = UICollectionViewCompositionalLayout { _, environment in
+            let width = environment.container.effectiveContentSize.width
+            let columns = width >= 660 ? 4 : 2
+            let tileWidth = (width - 56 - CGFloat(columns - 1) * 8) / CGFloat(columns)
+            let row = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1),
+                heightDimension: .absolute(max(105, min(250, tileWidth)) + 54)),
+                subitem: NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(columns)),
+                    heightDimension: .fractionalHeight(1))), count: columns)
+            row.interItemSpacing = .fixed(8)
+            let section = NSCollectionLayoutSection(group: row)
+            section.interGroupSpacing = 8
+            section.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 22, bottom: 24, trailing: 22)
+            section.boundarySupplementaryItems = [NSCollectionLayoutBoundarySupplementaryItem(
+                layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(35)),
+                elementKind: "duplicate-heading", alignment: .top)]
+            let card = NSCollectionLayoutDecorationItem.background(elementKind: "duplicate-card")
+            card.contentInsets = NSDirectionalEdgeInsets(top: 1, leading: 12, bottom: 12, trailing: 12)
+            section.decorationItems = [card]
+            return section
+        }
+        layout.register(AppleDuplicateCardBackground.self, forDecorationViewOfKind: "duplicate-card")
+        return layout
+    }
+
+    @objc private func toggleTask() {
+        if let job {
+            taskButton.isEnabled = false
+            status.text = "正在取消检查…"
+            job.task.cancel()
+        } else { start(reuseSaved: false) }
+    }
+
+    private func start(reuseSaved: Bool) {
+        guard job == nil else { return }
+        groups = []
+        selecting = false
+        collection.allowsMultipleSelection = false
+        collection.reloadData()
+        showProgress("准备检查", done: 0, total: 0)
+        let running = AppleDuplicateReviewTask.open(storage: storage, album: PhotoSyncLibrary.Album.all.identifier,
+                                                     lease: lease, reuseSaved: reuseSaved)
+        job = running
+        updateButtons()
+        let observer = running.observe { [weak self] stage, done, total in
+            guard let self, self.taskButton.isEnabled else { return }
+            self.showProgress(stage, done: done, total: total)
+        }
+        Task { [weak self] in
+            defer { running.removeObserver(observer) }
+            let result = await running.task.result
+            guard let self, self.job === running else { return }
+            self.job = nil
+            self.spinner.stopAnimating()
+            self.bar.isHidden = true
+            do {
+                let report = try result.get()
+                try self.storage.validateResourceLease193(self.lease)
+                let exact = self.mode == .exact
+                self.groups = report.result.groups.filter { $0.exact == exact }.map { group in
+                    (group.members.map { report.assets[$0] }, group.video)
+                }
+                var details = [self.groups.isEmpty ? "未找到\(self.mode.title)" : "共 \(self.groups.count) 组"]
+                if !report.unreadable.isEmpty { details.append("\(report.unreadable.count) 项原片暂不可读取") }
+                if !exact && report.result.approximateIncomplete { details.append("部分项目无法完成相似检查") }
+                if !exact && !report.visualUnavailable.isEmpty {
+                    details.append("\(report.visualUnavailable.count) 项暂无可用预览")
+                }
+                self.status.text = details.joined(separator: " · ")
+            } catch is CancellationError {
+                self.status.text = "检查已取消"
+            } catch {
+                self.status.text = "检查未完成。\(mediaFailure193(error))"
+            }
+            self.collection.reloadData()
+            self.updateButtons()
+        }
+    }
+
+    private func showProgress(_ phase: String, done: Int, total: Int) {
+        if total > 0 {
+            let complete = min(total, max(0, done))
+            status.text = "\(phase) · \(complete) / \(total) · 剩余 \(total - complete)"
+            spinner.stopAnimating()
+            bar.isHidden = false
+            bar.progress = Float(complete) / Float(total)
+        } else {
+            status.text = phase
+            bar.isHidden = true
+            spinner.startAnimating()
+        }
+    }
+
+    private func updateButtons() {
+        taskButton.title = job == nil ? "重新检查" : "取消"
+        taskButton.isEnabled = true
+        selectionButton.title = selecting ? "完成" : "选择"
+        deleteButton.isEnabled = !(collection.indexPathsForSelectedItems ?? []).isEmpty
+        navigationItem.rightBarButtonItems = groups.isEmpty || job != nil ? [taskButton]
+            : selecting ? [selectionButton, deleteButton] : [selectionButton, taskButton]
+    }
+
+    @objc private func toggleSelection() {
+        selecting.toggle()
+        for path in collection.indexPathsForSelectedItems ?? [] { collection.deselectItem(at: path, animated: false) }
+        collection.allowsMultipleSelection = selecting
+        updateButtons()
+    }
+
+    @objc private func deleteSelected() {
+        guard job == nil, selecting, let paths = collection.indexPathsForSelectedItems, !paths.isEmpty else { return }
+        let assets = paths.map { groups[$0.section].items[$0.item] }
+        let identifiers = Set(assets.map(\.localIdentifier))
+        guard !groups.contains(where: { $0.items.allSatisfy { identifiers.contains($0.localIdentifier) } }) else {
+            status.text = "请在每组保留至少一个项目"
+            return
+        }
+        deleteButton.isEnabled = false
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await PhotoSyncLibrary(storage: self.storage).deleteSystemOriginals(assets, lease: self.lease)
+                self.start(reuseSaved: false)
+            } catch {
+                self.status.text = mediaFailure193(error)
+                self.updateButtons()
+            }
+        }
+    }
+
+    func numberOfSections(in collectionView: UICollectionView) -> Int { groups.count }
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { groups[section].items.count }
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "duplicate-photo", for: path) as! AppleDuplicateTile
+        cell.show(groups[path.section].items[path.item], manager: images)
+        return cell
+    }
+    func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String,
+                        at path: IndexPath) -> UICollectionReusableView {
+        let header = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "heading", for: path)
+            as! AppleDuplicateCardHeading
+        let group = groups[path.section]
+        let type = mode == .exact ? "完全重复" : group.video ? "相似视频" : "相似照片"
+        header.label.text = "\(type) · 第 \(path.section + 1) 组 · \(group.items.count) 项"
+        return header
+    }
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt path: IndexPath) {
+        if selecting { updateButtons(); return }
+        collectionView.deselectItem(at: path, animated: false)
+        guard (try? storage.validateResourceLease193(lease)) != nil else { return }
+        navigationController?.pushViewController(
+            AppleDuplicateComparisonController(assets: groups[path.section].items, selected: path.item), animated: true)
+    }
+    func collectionView(_ collectionView: UICollectionView, didDeselectItemAt path: IndexPath) { updateButtons() }
+}
+
+private final class AppleDuplicateCardBackground: UICollectionReusableView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .secondarySystemGroupedBackground
+        layer.cornerRadius = 16
+        layer.cornerCurve = .continuous
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+private final class AppleDuplicateCardHeading: UICollectionReusableView {
+    let label = UILabel()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        label.frame = bounds
+        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        label.font = .preferredFont(forTextStyle: .headline)
+        label.adjustsFontForContentSizeCategory = true
+        label.accessibilityTraits = .header
+        addSubview(label)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+private final class AppleDuplicateTile: UICollectionViewCell {
+    private let photo = UIImageView()
+    private let facts = UILabel()
+    private weak var manager: PHImageManager?
+    private var request = PHInvalidImageRequestID
+    private var represented: String?
+    private static let thumbnailOptions: PHImageRequestOptions = {
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .opportunistic
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = true
+        return options
+    }()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        photo.contentMode = .scaleAspectFill
+        photo.clipsToBounds = true
+        photo.layer.cornerRadius = 7
+        photo.backgroundColor = .tertiarySystemFill
+        facts.font = .preferredFont(forTextStyle: .caption1)
+        facts.adjustsFontForContentSizeCategory = true
+        facts.textColor = .secondaryLabel
+        facts.numberOfLines = 2
+        let stack = UIStackView(arrangedSubviews: [photo, facts])
+        stack.axis = .vertical
+        stack.spacing = 5
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4)
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isSelected: Bool {
+        didSet {
+            photo.layer.borderWidth = isSelected ? 3 : 0
+            photo.layer.borderColor = Theme.blue.cgColor
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        cancelRequest()
+        photo.image = nil
+    }
+    private func cancelRequest() {
+        if request != PHInvalidImageRequestID { manager?.cancelImageRequest(request) }
+        request = PHInvalidImageRequestID
+        represented = nil
+    }
+    func show(_ asset: PHAsset, manager: PHImageManager) {
+        cancelRequest()
+        self.manager = manager
+        let identifier = asset.localIdentifier
+        represented = identifier
+        photo.image = nil
+        let date = asset.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "拍摄时间未知"
+        let kind = asset.mediaType == .video ? "\(Int(asset.duration.rounded())) 秒" :
+            asset.mediaSubtypes.contains(.photoLive) ? "实况" : "照片"
+        facts.text = "\(asset.pixelWidth) × \(asset.pixelHeight) · \(kind)\n\(date)"
+        accessibilityLabel = facts.text
+        request = manager.requestImage(for: asset, targetSize: CGSize(width: 420, height: 420), contentMode: .aspectFill,
+                                       options: Self.thumbnailOptions) { [weak self] image, _ in
+            guard let image else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.represented == identifier else { return }
+                self.photo.image = image
             }
         }
     }

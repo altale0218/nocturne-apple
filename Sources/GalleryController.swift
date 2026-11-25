@@ -60,6 +60,9 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         return formatter
     }()
     private var placedInsets193 = false
+    #if !NOCTURNE_LEGACY
+    private var pendingAnalysis: DispatchWorkItem?
+    #endif
     private var videoWatermarkTick: CFTimeInterval = 0
     private var cycleStarted: [String: CFTimeInterval] = [:]
     private var previewSeeking = Set<String>()
@@ -144,7 +147,12 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             foreground.addSubview(button)
         }
         foreground.addSubview(panel)
-        repository.changed = { [weak self] in self?.reload() }
+        repository.changed = { [weak self] in
+            self?.reload()
+            #if !NOCTURNE_LEGACY
+            self?.scheduleDuplicateAnalysis()
+            #endif
+        }
         repository.progress = { [weak self] value, message in self?.panel.update(value, message: message) }
         applyTheme(); reload()
         NotificationCenter.default.addObserver(self, selector: #selector(enteredForeground), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -224,6 +232,24 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         return !selecting193 && abs(velocity.x) > abs(velocity.y) && (sidebar193 == nil ? velocity.x > 0 : velocity.x < 0)
     }
     override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); galleryVisible = true; applyTheme(); startMotion(); updatePreviews() }
+    #if !NOCTURNE_LEGACY
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        scheduleDuplicateAnalysis()
+    }
+
+    private func scheduleDuplicateAnalysis() {
+        guard !storage.envelope.privateMode else { return }
+        pendingAnalysis?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.view.window != nil, UIApplication.shared.applicationState == .active,
+                  let lease = try? self.storage.resourceLease193() else { return }
+            AppleDuplicateReviewTask.startAutomatic(storage: self.storage, lease: lease)
+        }
+        pendingAnalysis = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+    }
+    #endif
     override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); galleryVisible = false; stopMotion(); previews.values.forEach { $0.pause() } }
     deinit { display?.invalidate(); NotificationCenter.default.removeObserver(self) }
     private var dark: Bool {
@@ -342,6 +368,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         if selecting193 { selected193.insert(asset.localIdentifier); (collectionView.cellForItem(at: indexPath) as? MediaCell)?.selection193(active: true, selected: true); selectionHeader193(); return }
         collectionView.deselectItem(at: indexPath, animated: false)
         storage.update { state in var record = state.records[asset.localIdentifier] ?? MediaRecord(); record.viewed(); state.records[asset.localIdentifier] = record }
+        GalleryWorkBudget.prioritizeInteraction(for: 1.5)
         let viewer = ViewerController(assets: shown, selected: indexPath.item, repository: repository, storage: storage, clock: clock, initialPreviewReady: (collection.cellForItem(at: indexPath) as? MediaCell)?.videoLayer.isReadyForDisplay == true)
         viewer.addPrivate199 = importPrivate199
         viewer.modalPresentationStyle = .overFullScreen
@@ -373,23 +400,29 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     }
     func collectionView(_ collectionView: UICollectionView, willDisplay collectionCell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         guard let cell = collectionCell as? MediaCell, shown.indices.contains(indexPath.item) else { return }
-        let asset = shown[indexPath.item], id = asset.localIdentifier
+        loadVisiblePoster(cell, asset: shown[indexPath.item])
+    }
+
+    private func loadVisiblePoster(_ cell: MediaCell, asset: MediaAsset193) {
+        let id = asset.localIdentifier
         if let request = visiblePosters.removeValue(forKey: ObjectIdentifier(cell)) { repository.manager.cancelImageRequest(request) }
         let token = UUID()
         let key = ObjectIdentifier(cell)
         visiblePosterTokens[key] = token
+        if cell.image.image == nil {
+            let request = repository.visiblePreview(asset) { [weak self, weak cell] image in
+                guard let self, let cell, self.visiblePosterTokens[key] == token,
+                      cell.represented == id, cell.image.image == nil else { return }
+                cell.image.image = image
+            }
+            if request != PHInvalidImageRequestID { visiblePosters[key] = request }
+        }
+        guard !draggingRail193 else { return }
         repository.thumbnail(asset) { [weak self, weak cell] image in
             guard let self, let cell, let image, self.visiblePosterTokens[key] == token, cell.represented == id else { return }
             cell.image.image = image
             if let request = self.visiblePosters.removeValue(forKey: key) { self.repository.manager.cancelImageRequest(request) }
         }
-        guard cell.image.image == nil else { return }
-        let request = repository.visiblePreview(asset) { [weak self, weak cell] image in
-            guard let self, let cell, self.visiblePosterTokens[key] == token,
-                  cell.represented == id, cell.image.image == nil else { return }
-            cell.image.image = image
-        }
-        if request != PHInvalidImageRequestID { visiblePosters[key] = request }
     }
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying collectionCell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -399,7 +432,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     }
 
     func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
-        for path in indexPaths.prefix(8) where shown.indices.contains(path.item) { repository.thumbnail(shown[path.item]) { _ in } }
+        guard !draggingRail193 else { return }
+        for path in indexPaths.prefix(4) where shown.indices.contains(path.item) { _ = repository.visiblePreview(shown[path.item]) { _ in } }
     }
     private var visiblePosters: [ObjectIdentifier: PHImageRequestID] = [:]
     private var visiblePosterTokens: [ObjectIdentifier: UUID] = [:]
@@ -445,8 +479,32 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     @objc private func scrubGallery193(_ gesture: UIPanGestureRecognizer) {
         let moving = (gesture.state == .began || gesture.state == .changed)
             && !scrollRail.isHidden && sidebar193 == nil && !pinchInProgress
+        let wasDragging = draggingRail193
+        if moving && !wasDragging {
+            wantedPreviewIDs.removeAll()
+            previews.values.forEach { $0.pause() }
+        }
         setRailDragging193(moving)
-        guard moving else { scrollDate.isHidden = true; return }
+        guard moving else {
+            scrollDate.isHidden = true
+            if wasDragging {
+                GalleryWorkBudget.prioritizeInteraction(for: 1.5)
+                collection.layoutIfNeeded()
+                let paths = collection.indexPathsForVisibleItems.sorted()
+                for path in paths where shown.indices.contains(path.item) {
+                    guard let cell = collection.cellForItem(at: path) as? MediaCell else { continue }
+                    loadVisiblePoster(cell, asset: shown[path.item])
+                }
+                if let first = paths.first?.item, let last = paths.last?.item {
+                    for index in [first - 2, first - 1, last + 1, last + 2] where shown.indices.contains(index) {
+                        _ = repository.visiblePreview(shown[index]) { _ in }
+                    }
+                }
+                updatePreviews()
+            }
+            return
+        }
+        GalleryWorkBudget.prioritizeInteraction()
         let half = scrollThumb.bounds.height / 2
         let y = gesture.location(in: scrollRail).y
         let fraction = min(1, max(0, (y - half) / max(1, scrollRail.bounds.height - 2 * half)))
@@ -471,7 +529,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
     }
     private func updatePreviews() {
-        guard isViewLoaded, galleryVisible else { return }; updateGalleryBackdrop()
+        guard isViewLoaded, galleryVisible, !draggingRail193 else { return }; updateGalleryBackdrop()
         let prefs = storage.state.settings
         var maximum = min(ProcessInfo.processInfo.activeProcessorCount <= 2 ? 2 : 16, max(1, prefs.maximumPreviews))
         if ProcessInfo.processInfo.isLowPowerModeEnabled { maximum = min(maximum, 2) }
@@ -803,8 +861,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                     guard let self = self, self.view.window != nil, self.presentedViewController == nil,
                           (try? self.storage.validateResourceLease193(lease)) != nil else { return }
                     guard allowed else { self.permissionNotice(); return }
-                    let controller = AppleAlbumContentsController(library: PhotoSyncLibrary(storage: self.storage),
-                        storage: self.storage, album: .all, lease: lease, scanOnOpen: true)
+                    let controller = AppleDuplicateReviewMenu(storage: self.storage, lease: lease)
                     let navigation = GallerySubpageNavigation(rootViewController: controller)
                     self.presentSubpage(navigation)
                 }
@@ -1205,7 +1262,16 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private func anchor(_ alert: UIAlertController) { alert.popoverPresentationController?.sourceView = moreButton; alert.popoverPresentationController?.sourceRect = moreButton.bounds }
     @objc private func synchronize() { if storage.envelope.privateMode && !selecting193 { repository.synchronize(); return }; if selecting193 { selectionMenu193(); return }; repository.requestAccess { [weak self] allowed in if allowed { self?.repository.synchronize() } else { self?.permissionNotice() } } }
     private func permissionNotice() { let alert = UIAlertController(title: Strings.photos, message: Strings.text("请在系统设置中允许读取照片。仅保存在 iCloud 的原片不会联网下载。", "Allow Photos access in Settings. iCloud-only originals are never downloaded by Nocturne.", "設定で写真へのアクセスを許可してください。iCloud のみの元ファイルはダウンロードしません。", "請在系統設定允許讀取照片。不會下載僅存在 iCloud 的原片。"), preferredStyle: .alert); alert.addAction(UIAlertAction(title: "OK", style: .default)); present(alert, animated: true) }
-    @objc private func enteredForeground() { if presentedViewController == nil && view.window != nil { galleryVisible = true; startMotion(); updatePreviews() } }
+    @objc private func enteredForeground() {
+        if presentedViewController == nil && view.window != nil {
+            galleryVisible = true
+            startMotion()
+            updatePreviews()
+        }
+        #if !NOCTURNE_LEGACY
+        scheduleDuplicateAnalysis()
+        #endif
+    }
     @objc private func enteredBackground() { galleryVisible = false; stopMotion(); previews.values.forEach { $0.pause() }; if let record = clock.finish() { storage.update { $0.sessions.append(record) } }; try? storage.save() }
     func showRelease() {
         guard storage.state.settings.seenRelease != Release.version else { return }
