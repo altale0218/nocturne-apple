@@ -694,7 +694,6 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                 let poster = pagePosterIndex == destination ? pagePoster.image : nil
                 image.layer.removeAllAnimations()
                 image.image = poster
-            updatePhotoBackdrop(poster)
                 // Invalidate the old asset and switch every media layer before returning it to center.
                 show(destination, keepingPoster: poster != nil)
                 media.layer.removeAllAnimations()
