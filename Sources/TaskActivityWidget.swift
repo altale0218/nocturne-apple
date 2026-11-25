@@ -49,11 +49,13 @@ struct NocturneTaskWidget: Widget {
 
     private func icon(_ context: ActivityViewContext<NocturneTaskAttributes>) -> String {
         if context.attributes.kind == .test { return "timer" }
+        if context.attributes.kind == .duplicateReview { return "square.on.square" }
         return context.attributes.kind == .sync ? "arrow.left.arrow.right" : "photo.on.rectangle"
     }
 
     private func title(_ context: ActivityViewContext<NocturneTaskAttributes>) -> String {
         if context.attributes.kind == .test { return "灵动岛测试" }
+        if context.attributes.kind == .duplicateReview { return "重复与相似项目" }
         return context.attributes.kind == .sync ? "图库同步" : "缩略图准备"
     }
 

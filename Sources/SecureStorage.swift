@@ -419,11 +419,11 @@ final class SecureStorage {
         return stateValue.confirmedAlbumDeletions?.contains(id) == true
     }
 
-    private func albumSyncRecordURL(_ name: String, create: Bool) throws -> URL {
+    private func albumSyncRecordURL(_ name: String, create: Bool, duplicateReview: Bool = false) throws -> URL {
         guard name.utf8.count == 64,
               name.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
               else { throw StorageError.invalidFormat }
-        let directory = root.appendingPathComponent("AlbumSync", isDirectory: true)
+        let directory = root.appendingPathComponent(duplicateReview ? "DuplicateReviews" : "AlbumSync", isDirectory: true)
         if FileManager.default.fileExists(atPath: directory.path) {
             let attributes = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard attributes.isDirectory == true, attributes.isSymbolicLink == false else { throw StorageError.invalidFormat }
@@ -448,16 +448,16 @@ final class SecureStorage {
         }
     }
 
-    func albumSyncRecord(_ name: String, lease: Int) throws -> Data? {
+    func albumSyncRecord(_ name: String, lease: Int, duplicateReview: Bool = false) throws -> Data? {
         gate.lock(); defer { gate.unlock() }
         try validateResourceLease193(lease)
         guard !envelope.privateMode else { throw StorageError.locked }
-        let url = try albumSyncRecordURL(name, create: false)
+        let url = try albumSyncRecordURL(name, create: false, duplicateReview: duplicateReview)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let attributes = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard attributes.isRegularFile == true, attributes.isSymbolicLink == false,
-              (attributes.fileSize ?? Int.max) <= 512 * 1024 else { throw StorageError.invalidFormat }
-        let authenticated = try read(url), binding = Data(("Nocturne/AlbumSync|" + name + "|").utf8)
+              (attributes.fileSize ?? Int.max) <= (duplicateReview ? 4 * 1024 * 1024 : 512 * 1024) else { throw StorageError.invalidFormat }
+        let authenticated = try read(url), binding = Data(("Nocturne/" + (duplicateReview ? "DuplicateReviews|" : "AlbumSync|") + name + "|").utf8)
         guard authenticated.starts(with: binding), authenticated.count > binding.count else { throw StorageError.authentication }
         return Data(authenticated.dropFirst(binding.count))
     }
@@ -471,16 +471,16 @@ final class SecureStorage {
         }
     }
 
-    func writeAlbumSyncRecord(_ data: Data, name: String, lease: Int) throws {
+    func writeAlbumSyncRecord(_ data: Data, name: String, lease: Int, duplicateReview: Bool = false) throws {
         gate.lock(); defer { gate.unlock() }
         try validateResourceLease193(lease)
-        guard !envelope.privateMode, !data.isEmpty, data.count < 500 * 1024 else { throw StorageError.invalidFormat }
-        let url = try albumSyncRecordURL(name, create: true)
+        guard !envelope.privateMode, !data.isEmpty, data.count < (duplicateReview ? 4 * 1024 * 1024 - 1024 : 500 * 1024) else { throw StorageError.invalidFormat }
+        let url = try albumSyncRecordURL(name, create: true, duplicateReview: duplicateReview)
         if FileManager.default.fileExists(atPath: url.path) {
             let attributes = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard attributes.isRegularFile == true, attributes.isSymbolicLink == false else { throw StorageError.invalidFormat }
         }
-        var payload = Data(("Nocturne/AlbumSync|" + name + "|").utf8)
+        var payload = Data(("Nocturne/" + (duplicateReview ? "DuplicateReviews|" : "AlbumSync|") + name + "|").utf8)
         payload.append(data)
         defer { payload.resetBytes(in: 0..<payload.count) }
         try write(payload, to: url)

@@ -84,6 +84,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         foreground.addSubview(collection)
         scrollThumb.layer.cornerRadius = 14
         scrollThumb.clipsToBounds = true
+        scrollThumb.transform = CGAffineTransform(scaleX: 0.82, y: 0.82)
         scrollThumb.layer.borderWidth = 1 / UIScreen.main.scale
         scrollThumb.layer.borderColor = UIColor.separator.cgColor
         scrollGrip.tintColor = .label
@@ -324,6 +325,17 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private var visiblePosters: [ObjectIdentifier: PHImageRequestID] = [:]
     private var visiblePosterTokens: [ObjectIdentifier: UUID] = [:]
 
+    private var draggingRail193 = false
+    private func setRailDragging193(_ dragging: Bool) {
+        guard draggingRail193 != dragging else { return }
+        draggingRail193 = dragging
+        let scale: CGFloat = dragging ? 1.08 : 0.82
+        UIView.animate(withDuration: storage.state.settings.reducedMotion || UIAccessibility.isReduceMotionEnabled ? 0 : 0.18,
+                       delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+            self.scrollThumb.transform = CGAffineTransform(scaleX: scale, y: scale)
+        }
+    }
+
     private var scrollSpan193: CGFloat {
         max(0, collection.contentSize.height + collection.contentInset.top + collection.contentInset.bottom - collection.bounds.height)
     }
@@ -335,7 +347,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let top = collection.contentOffset.y + collection.contentInset.top
         let fraction = min(1, max(0, top / span))
         let y = fraction * (height - thumbHeight)
-        scrollThumb.frame = CGRect(x: 3, y: y, width: 28, height: thumbHeight)
+        scrollThumb.bounds = CGRect(x: 0, y: 0, width: 28, height: thumbHeight)
+        scrollThumb.center = CGPoint(x: 17, y: y + thumbHeight / 2)
         scrollGrip.frame = scrollThumb.bounds
         if !scrollDate.isHidden {
             let item = collection.indexPathsForVisibleItems
@@ -351,8 +364,10 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
     }
     @objc private func scrubGallery193(_ gesture: UIPanGestureRecognizer) {
-        guard gesture.state == .began || gesture.state == .changed else { scrollDate.isHidden = true; return }
-        guard !scrollRail.isHidden, sidebar193 == nil, !pinchInProgress else { return }
+        let moving = (gesture.state == .began || gesture.state == .changed)
+            && !scrollRail.isHidden && sidebar193 == nil && !pinchInProgress
+        setRailDragging193(moving)
+        guard moving else { scrollDate.isHidden = true; return }
         let half = scrollThumb.bounds.height / 2
         let y = gesture.location(in: scrollRail).y
         let fraction = min(1, max(0, (y - half) / max(1, scrollRail.bounds.height - 2 * half)))

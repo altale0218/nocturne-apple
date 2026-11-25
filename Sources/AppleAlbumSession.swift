@@ -1778,6 +1778,89 @@ private final class AppleDuplicateComparisonController: UIPageViewController, UI
     }
 }
 
+@MainActor
+private final class AppleDuplicateReviewTask {
+    typealias Result = (assets: [PHAsset], result: PhotoAlbumDuplicates.Results, unreadable: [Int], visualUnavailable: [Int])
+    typealias Progress = (String, Int, Int) -> Void
+
+    private struct Key: Hashable {
+        let storage: ObjectIdentifier
+        let album: String
+        let lease: Int
+    }
+
+    private static var running: [Key: AppleDuplicateReviewTask] = [:]
+    private var background: UIBackgroundTaskIdentifier = .invalid
+    private var activity: Any?
+    private var latest: (String, Int, Int)?
+    private var finished = false
+    private var observers: [UUID: Progress] = [:]
+    private(set) var task: Task<Result, Error>!
+
+    static func open(storage: SecureStorage, album: String, lease: Int, reuseSaved: Bool) -> AppleDuplicateReviewTask {
+        let key = Key(storage: ObjectIdentifier(storage), album: album, lease: lease)
+        if let current = running[key] { return current }
+        let job = AppleDuplicateReviewTask()
+        running[key] = job
+        job.background = UIApplication.shared.beginBackgroundTask(withName: "NocturneDuplicateReview") { [weak job] in
+            Task { @MainActor in
+                job?.task?.cancel()
+                job?.endBackground()
+            }
+        }
+        job.task = Task {
+            var ending = "检查未完成"
+            var complete = false
+            defer {
+                job.finished = true
+                running.removeValue(forKey: key)
+                if #available(iOS 16.2, *) { (job.activity as? NocturneTaskActivity)?.end(ending, complete: complete) }
+                job.endBackground()
+            }
+            do {
+                let report = try await PhotoAlbumDuplicates.scan(storage: storage, albumID: album, lease: lease, reuseSaved: reuseSaved) { phase, done, total in
+                    DispatchQueue.main.async { [weak job] in job?.publish(phase, done, total) }
+                }
+                try Task.checkCancellation()
+                complete = report.result.unavailable == 0 && !report.result.approximateIncomplete && report.visualUnavailable.isEmpty
+                ending = complete ? "检查完成" : "有项目未能核验"
+                return report
+            } catch is CancellationError {
+                ending = "检查已暂停"
+                throw CancellationError()
+            }
+        }
+        return job
+    }
+
+    func observe(_ progress: @escaping Progress) -> UUID {
+        let id = UUID()
+        observers[id] = progress
+        if let (phase, done, total) = latest { progress(phase, done, total) }
+        return id
+    }
+
+    func removeObserver(_ id: UUID) { observers.removeValue(forKey: id) }
+
+    private func publish(_ phase: String, _ done: Int, _ total: Int) {
+        guard !finished else { return }
+        latest = (phase, done, total)
+        for progress in observers.values { progress(phase, done, total) }
+        if #available(iOS 16.2, *) {
+            let current = (activity as? NocturneTaskActivity) ?? NocturneTaskActivity(.duplicateReview)
+            activity = current
+            current.update(phase: phase, percent: total > 0 ? Int(Double(done) / Double(total) * 100) : nil,
+                           itemsDone: total > 0 ? done : nil, itemsTotal: total > 0 ? total : nil)
+        }
+    }
+
+    private func endBackground() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
+    }
+}
+
 final class AppleAlbumContentsController: UITableViewController, UITableViewDataSourcePrefetching {
     private let library: PhotoSyncLibrary
     private let storage: SecureStorage
@@ -1788,7 +1871,7 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
     private var prefetched: [IndexPath: PHAsset] = [:]
     private var assets: [PHAsset] = []
     private var working = false
-    private var reviewJob: Task<Void, Never>?
+    private var reviewJob: AppleDuplicateReviewTask?
     private var review: [(title: String, assets: [PHAsset])]?
     private var diagnosticSections = Set<Int>()
     private let empty = UILabel()
@@ -1836,7 +1919,7 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
     }
 
     @objc private func closeReview() {
-        reviewJob?.cancel()
+        // Closing this window leaves the library review running.
         dismiss(animated: true)
     }
 
@@ -1969,7 +2052,7 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
     }
 
     @objc private func reviewDuplicates() {
-        if let current = reviewJob { current.cancel(); return }
+        if let current = reviewJob { current.task.cancel(); return }
         guard !working else { return }
         if review != nil && !scanOnOpen { refresh(); return }
         startReview(reuseSaved: false)
@@ -1991,16 +2074,20 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
         visibleReviewProgress(phase: "准备检查原片", done: 0, total: 0)
         reviewButton.image = UIImage(systemName: "xmark")
         reviewButton.accessibilityLabel = "取消检查"
-        reviewJob = Task {
-            defer { reviewJob = nil; working = false; tableView.tableHeaderView = nil; tableView.prefetchDataSource = self; updateActions() }
+        let job = AppleDuplicateReviewTask.open(storage: storage, album: album.identifier, lease: lease, reuseSaved: reuseSaved)
+        reviewJob = job
+        let observation = job.observe { [weak self] phase, done, total in
+            guard let self, self.reviewJob != nil else { return }
+            self.visibleReviewProgress(phase: phase, done: done, total: total)
+        }
+        Task { [weak self] in
+            defer { job.removeObserver(observation) }
+            let outcome = await job.task.result
+            guard let self, self.reviewJob === job else { return }
+            defer { self.reviewJob = nil; self.working = false; self.tableView.tableHeaderView = nil; self.tableView.prefetchDataSource = self; self.updateActions() }
             do {
-                let scanned = try await PhotoAlbumDuplicates.scan(storage: storage, albumID: album.identifier, lease: lease, reuseSaved: reuseSaved) { [weak self] phase, done, total in
-                    DispatchQueue.main.async {
-                        guard let self = self, self.reviewJob != nil else { return }
-                        self.visibleReviewProgress(phase: phase, done: done, total: total)
-                    }
-                }
-                try Task.checkCancellation()
+                let scanned = try outcome.get()
+                try self.storage.validateResourceLease193(self.lease)
                 title = "重复与相似项目"
                 stopThumbnailPrefetch()
                 review = scanned.result.groups.map { group in
@@ -2028,7 +2115,7 @@ final class AppleAlbumContentsController: UITableViewController, UITableViewData
                 reviewFailed("检查未完成。点右上角重新检查。")
                 let alert = UIAlertController(title: "未能完成检查", message: mediaFailure193(error), preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "好", style: .default))
-                present(alert, animated: true)
+                if viewIfLoaded?.window != nil, !isBeingDismissed, navigationController?.isBeingDismissed != true { present(alert, animated: true) }
             }
         }
         updateActions()

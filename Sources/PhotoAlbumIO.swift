@@ -938,7 +938,7 @@ enum PhotoAlbumDuplicates {
         let stamp = try revision(selected)
         let key = AppleSyncTransport.hash("duplicate-review/v2/" + albumID)
         if reuseSaved,
-           let payload = try? storage.albumSyncRecord(key, lease: lease),
+           let payload = try? (storage.albumSyncRecord(key, lease: lease, duplicateReview: true) ?? storage.albumSyncRecord(key, lease: lease)),
            let decoded = try? (payload as NSData).decompressed(using: .lzfse) as Data,
            let saved = try? JSONDecoder().decode(SavedReview.self, from: decoded),
            saved.matches(stamp, count: selected.visible.count),
@@ -1004,9 +1004,7 @@ enum PhotoAlbumDuplicates {
                                  visualUnavailable: visualUnavailable)
         let encoded = try JSONEncoder().encode(report)
         let compressed = try (encoded as NSData).compressed(using: .lzfse) as Data
-        if compressed.count < 500 * 1024 {
-            try storage.writeAlbumSyncRecord(compressed, name: key, lease: lease)
-        }
+        try storage.writeAlbumSyncRecord(compressed, name: key, lease: lease, duplicateReview: true)
         return (assets, result, unreadable, visualUnavailable)
     }
 

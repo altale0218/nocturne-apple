@@ -3,7 +3,7 @@ import Foundation
 
 @available(iOS 16.2, *)
 struct NocturneTaskAttributes: ActivityAttributes {
-    enum Kind: String, Codable { case cache, sync, test }
+    enum Kind: String, Codable { case cache, sync, duplicateReview, test }
     struct ContentState: Codable, Hashable {
         var phase: String
         var percent: Int?

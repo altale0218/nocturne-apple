@@ -52,7 +52,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         #if !NOCTURNE_LEGACY
         if !storage.envelope.privateMode { sections[6].append("releaseMotionArchive") }
         if #available(iOS 16.2, *), !storage.envelope.privateMode {
-            if NocturneTaskActivity.shipped { sections[4].append(contentsOf: ["activityCache", "activitySync", "activityTest"]) }
+            if NocturneTaskActivity.shipped { sections[4].append(contentsOf: ["activityCache", "activitySync", "activityDuplicateReview", "activityTest"]) }
             else { sections[4].append("activityUnavailable") }
         }
         #endif
@@ -127,6 +127,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         case "sync": return Strings.text("开启自动同步", "Sync on open", "起動時に同期", "開啟自動同步")
         case "activityCache": return "实时活动 · 缩略图准备"
         case "activitySync": return "实时活动 · 图库同步"
+        case "activityDuplicateReview": return "实时活动 · 重复与相似项目"
         case "activityTest": return "测试灵动岛 · 20 秒"
         case "releaseMotionArchive": return "释放实况原件归档"
         case "activityUnavailable": return "实时活动 · 当前安装包未包含扩展"
@@ -174,6 +175,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         if #available(iOS 16.2, *) {
             if id == "activityCache" { switchValue = NocturneTaskActivity.wants(.cache) }
             if id == "activitySync" { switchValue = NocturneTaskActivity.wants(.sync) }
+            if id == "activityDuplicateReview" { switchValue = NocturneTaskActivity.wants(.duplicateReview) }
         }
         #endif
         if let value = switchValue {
@@ -192,7 +194,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
             cell.selectionStyle = .default
         }
         #if !NOCTURNE_LEGACY
-        if #available(iOS 16.2, *), (id == "activityCache" || id == "activitySync"), !NocturneTaskActivity.systemEnabled {
+        if #available(iOS 16.2, *), (["activityCache", "activitySync", "activityDuplicateReview"].contains(id)), !NocturneTaskActivity.systemEnabled {
             cell.detailTextLabel?.text = "系统已关闭"
         }
         #endif
@@ -215,6 +217,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
             switch sender.accessibilityIdentifier {
             case "activityCache": NocturneTaskActivity.setEnabled(sender.isOn, for: .cache); return
             case "activitySync": NocturneTaskActivity.setEnabled(sender.isOn, for: .sync); return
+            case "activityDuplicateReview": NocturneTaskActivity.setEnabled(sender.isOn, for: .duplicateReview); return
             default: break
             }
         }

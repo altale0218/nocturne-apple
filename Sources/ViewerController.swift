@@ -144,13 +144,13 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             button.tintColor = .white
             chrome.addSubview(button)
         }
-        // Match the other round viewer controls while keeping the Live Photo outline dark.
-        live.backgroundColor = UIColor(white: 0.86, alpha: 0.82)
-        live.tintColor = .black
-        if #available(iOS 15, *), var configuration = live.configuration {
-            configuration.image = UIImage(systemName: "livephoto")?.withTintColor(.black, renderingMode: .alwaysOriginal)
-            configuration.baseForegroundColor = .black
-            live.configuration = configuration
+        if #available(iOS 26, *) {
+            var glass = UIButton.Configuration.glass()
+            glass.image = UIImage(systemName: "livephoto", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))
+            glass.baseForegroundColor = .white
+            glass.cornerStyle = .capsule
+            live.backgroundColor = .clear
+            live.configuration = glass
         }
         controls.addSubview(actions); view.addSubview(controls)
         let stripLayout = UICollectionViewFlowLayout(); stripLayout.scrollDirection = .horizontal; stripLayout.minimumLineSpacing = stripSpacing; stripLayout.itemSize = CGSize(width: stripItemWidth, height: 52)
@@ -188,7 +188,12 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         immersionShade.frame = view.bounds
         backdrop.frame = (storage.state.settings.viewerBackgroundAll122 ?? true) ? view.bounds : stage.frame
         blur.frame = stage.bounds; blur.alpha = CGFloat(max(0, min(1, storage.state.settings.blurRadius / 48))); zoom.frame = stage.bounds
-        if zoom.zoomScale == 1 { media.frame = CGRect(origin: .zero, size: zoom.bounds.size); zoom.contentSize = media.bounds.size }
+        if zoom.zoomScale == 1 {
+            // Assigning frame while a page is translated can shift the underlying scroll view geometry.
+            media.bounds = CGRect(origin: .zero, size: zoom.bounds.size)
+            media.center = CGPoint(x: zoom.bounds.width / 2, y: zoom.bounds.height / 2)
+            zoom.contentSize = media.bounds.size
+        }
         image.frame = media.bounds
         precision.frame = media.bounds; live193.frame = image.frame; playerLayer.frame = photo ? image.frame : media.bounds
         chrome.frame = CGRect(x: 0, y: 0, width: width, height: 64)
@@ -200,7 +205,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         speedHint.frame = CGRect(x: max(safe.left + 12, view.bounds.midX - 130), y: max(safe.top + 70, controls.frame.minY - 42), width: min(260, width - 24), height: 32)
         updateMark()
     }
-    private func show(_ index: Int, count: Bool = true, centerStrip: Bool = true, posterOnly: Bool = false, keepingPoster: Bool = false) {
+    private func show(_ index: Int, count: Bool = true, centerStrip: Bool = true, posterOnly: Bool = false, keepingPoster: Bool = false, replacingPage: Bool = false) {
         guard !closing199, assets.indices.contains(index) else { return }
         if !posterOnly { stripCommit?.cancel(); stripPreview = false }
         let reuseSharpImage = keepingPoster && index == selected && fullReady193 && assets[index].mediaType == .image
@@ -271,7 +276,13 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             }
         } else if !reuseSharpImage {
             let scale = view.window?.screen.scale ?? UIScreen.main.scale
-            request = repository.fullImage(asset, size: CGSize(width: max(600, stage.bounds.width * scale), height: max(600, stage.bounds.height * scale))) { [weak self] result in guard let self = self, self.generation == token else { return }; if let result = result { self.fullReady193 = true; UIView.transition(with: self.image, duration: self.storage.state.settings.reducedMotion ? 0 : 0.16, options: [.transitionCrossDissolve, .beginFromCurrentState, .allowUserInteraction]) { self.image.image = result } } }
+            request = repository.fullImage(asset, size: CGSize(width: max(600, stage.bounds.width * scale), height: max(600, stage.bounds.height * scale))) { [weak self] result in guard let self = self, self.generation == token else { return }; if let result = result {
+                self.fullReady193 = true
+                if replacingPage { self.image.image = result }
+                else {
+                    UIView.transition(with: self.image, duration: self.storage.state.settings.reducedMotion ? 0 : 0.16, options: [.transitionCrossDissolve, .beginFromCurrentState, .allowUserInteraction]) { self.image.image = result }
+                }
+            } }
         }
         let preloadScale = view.window?.screen.scale ?? UIScreen.main.scale
         repository.prefetchAdjacent193(assets, selected: index, size: CGSize(width: max(600, stage.bounds.width * preloadScale), height: max(600, stage.bounds.height * preloadScale)))
@@ -620,14 +631,19 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         pendingPage = nil
         UIView.performWithoutAnimation {
             if let destination {
-                media.isHidden = true
-                media.layer.removeAllAnimations()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
                 let poster = pagePosterIndex == destination ? pagePoster.image : nil
                 image.layer.removeAllAnimations()
                 image.image = poster
-                show(destination, keepingPoster: poster != nil)
+                // Invalidate the old asset and switch every media layer before returning it to center.
+                show(destination, keepingPoster: poster != nil, replacingPage: true)
+                media.layer.removeAllAnimations()
+                media.transform = .identity
                 view.layoutIfNeeded()
-                media.isHidden = false
+                clearPagePoster()
+                CATransaction.commit()
+                return
             }
             media.transform = .identity
             clearPagePoster()
