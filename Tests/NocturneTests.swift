@@ -829,11 +829,10 @@ final class BrowserPersistence193Tests: XCTestCase {
 
 final class GalleryDateLayout199Tests: XCTestCase {
     func testDateGroupsStartSeparateRowsAndAlignLeft() {
-        for mode in [GalleryMode.tiles, .galaxy] {
+        for square in [true, false] {
             let layout = GalleryLayout()
             let collection = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), collectionViewLayout: layout)
-            layout.mode = mode
-            layout.square = false
+            layout.square = square
             layout.ratios = [1, 1.5, 0.7]
             layout.dayStarts = [0: "昨天", 2: "今天"]
             collection.layoutIfNeeded()

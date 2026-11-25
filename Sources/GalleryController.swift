@@ -11,6 +11,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private(set) var collection: UICollectionView!
     private let titleLabel = UILabel()
     private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .prominent))
+    private let titleFrost = UIVisualEffectView(effect: UIBlurEffect(style: .prominent))
     private let gridViewport = UIView()
     private let statusTint = CAGradientLayer()
     private lazy var navButton = Theme.button("line.3.horizontal", target: self, action: #selector(navigate))
@@ -41,7 +42,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private var selected193 = Set<String>()
     private var previews: [String: AVPlayer] = [:], requesting = Set<String>()
     private var display: CADisplayLink?
-    private var sceneEpoch: CFTimeInterval = 0
+
     private var lastFrame: CFTimeInterval = 0
     private var previewScheduled = false
     private var backdropIdentity = ""
@@ -122,6 +123,9 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         foreground.addSubview(scrollDate)
         statusFrost.isUserInteractionEnabled = false
         foreground.addSubview(statusFrost)
+        titleFrost.isUserInteractionEnabled = false
+        titleFrost.isHidden = true
+        foreground.addSubview(titleFrost)
         foreground.layer.insertSublayer(statusTint, above: statusFrost.layer)
         titleLabel.font = .systemFont(ofSize: 34, weight: .bold)
         titleLabel.adjustsFontSizeToFitWidth = true
@@ -161,11 +165,26 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         navButton.frame = CGRect(x: safe.left + 14, y: actionTop, width: 48, height: 48)
         let titleRight = selecting193 ? selectionMore.frame.minX : moreButton.frame.minX
         titleLabel.frame = CGRect(x: titleLeft, y: actionTop, width: max(1, titleRight - titleLeft - 10), height: 48)
-        statusFrost.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: headerBottom + 22)
-        applyBlurMask(to: statusFrost, holdUntil: safe.top + 50)
+        let isPad = traitCollection.userInterfaceIdiom == .pad
+        titleFrost.isHidden = !isPad
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        statusTint.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: safe.top + 24)
+        if isPad {
+            let statusBand = CGRect(x: 0, y: max(0, safe.top - 18), width: view.bounds.width, height: 18)
+            statusFrost.frame = statusBand
+            applyBlurMask(to: statusFrost, holdUntil: 5)
+            statusTint.frame = statusBand
+            let titleWidth = min(titleLabel.bounds.width, titleLabel.intrinsicContentSize.width)
+            titleFrost.frame = CGRect(x: titleLeft - 10, y: titleLabel.frame.maxY - 5,
+                                     width: min(224, max(0, titleWidth + 20)), height: 27)
+            titleFrost.layer.cornerRadius = 12
+            titleFrost.clipsToBounds = true
+            applyBlurMask(to: titleFrost, holdUntil: 7)
+        } else {
+            statusFrost.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: headerBottom + 22)
+            applyBlurMask(to: statusFrost, holdUntil: safe.top + 50)
+            statusTint.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: safe.top + 24)
+        }
         CATransaction.commit()
         let previousTop = collection.contentInset.top, atTop = collection.contentOffset.y <= -collection.contentInset.top + 1
         gridViewport.frame = CGRect(x: safe.left, y: safe.top,
@@ -189,13 +208,16 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             if overlay.isUserInteractionEnabled && !draggingDrawer { foreground.transform = CGAffineTransform(translationX: drawerWidth193, y: 0) }
         }
     }
-    private var drawerWidth193: CGFloat { min(360, view.bounds.width * 0.74) }
+    private var drawerWidth193: CGFloat {
+        let maximum: CGFloat = traitCollection.userInterfaceIdiom == .pad ? 320 : 360
+        return min(maximum, view.bounds.width * 0.74)
+    }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         gestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer === collection.panGestureRecognizer
     }
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer is UILongPressGestureRecognizer {
-            return filter == "star" && !selecting193 && layout.mode == .tiles && !pinchInProgress
+            return filter == "star" && !selecting193 && !pinchInProgress
         }
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         let velocity = pan.velocity(in: view)
@@ -218,12 +240,18 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             else { button.backgroundColor = base.withAlphaComponent(0.68) }
         }
         foreground.backgroundColor = Theme.background(dark)
-        if storage.state.settings.mode.rawValue > 1 { storage.update { $0.settings.mode = .galaxy }; try? storage.save() }
-        let p = storage.state.settings; layout.square = p.squareTiles && p.mode == .tiles; layout.mode = p.mode; layout.sizePreset = p.sizePreset; layout.names = false
+        if storage.state.settings.mode != .tiles {
+            storage.update { $0.settings.mode = .tiles }
+            try? storage.save()
+        }
+        let p = storage.state.settings
+        layout.square = p.squareTiles
+        layout.sizePreset = p.sizePreset
+        layout.names = false
         if #available(iOS 13, *) { overrideUserInterfaceStyle = p.appearance == .system ? .unspecified : p.appearance == .dark ? .dark : .light }
-        background.run(!p.reducedMotion && (p.chrome == .flowing || p.mode != .tiles)); background.isHidden = p.chrome == .theme && p.mode == .tiles
+        background.run(!p.reducedMotion && p.chrome == .flowing); background.isHidden = p.chrome == .theme
         collection.visibleCells.forEach { $0.transform = .identity; $0.layer.transform = CATransform3DIdentity }
-        if let pulse = display { configureMotion(pulse) }
+
         backdropIdentity = ""; if p.chrome != .gallery { background.image(nil, radius: 0, dark: dark) } else { updateGalleryBackdrop() }
     }
     func reload() {
@@ -502,14 +530,10 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private func startMotion() {
         guard display == nil else { return }
         let pulse = CADisplayLink(target: self, selector: #selector(animate(_:)))
-        configureMotion(pulse)
+        pulse.preferredFramesPerSecond = 4
         pulse.add(to: .main, forMode: .common); display = pulse
     }
-    private func configureMotion(_ pulse: CADisplayLink) {
-        let motion = storage.state.settings.mode == .galaxy && !storage.state.settings.reducedMotion
-        pulse.preferredFramesPerSecond = motion ? min(120, view.window?.screen.maximumFramesPerSecond ?? 60) : 4
-        if #available(iOS 15, *) { pulse.preferredFrameRateRange = CAFrameRateRange(minimum: motion ? 30 : 1, maximum: Float(pulse.preferredFramesPerSecond), preferred: Float(pulse.preferredFramesPerSecond)) }
-    }
+
     private func stopMotion() { display?.invalidate(); display = nil; background.run(false) }
     @objc private func animate(_ pulse: CADisplayLink) {
         guard !openingMore else { return }
@@ -538,17 +562,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                 cell.facts.text = values.joined(separator: " · "); cell.setNeedsLayout()
             }
         }
-        guard p.mode == .galaxy, !p.reducedMotion else { return }
-        if sceneEpoch == 0 { sceneEpoch = now }
-        let t = (now - sceneEpoch) * p.sceneSpeed
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        for cell in collection.visibleCells {
-            guard let path = collection.indexPath(for: cell) else { continue }
-            let phase = t * 0.3 + Double(path.item) * 1.7
-            cell.transform = CGAffineTransform(translationX: CGFloat(sin(phase * 0.8) * 2), y: CGFloat(cos(phase) * 3))
-            cell.layer.zPosition = 0
-        }
-        CATransaction.commit()
+
     }
     @available(iOS 15, *)
     private func displayMenu199() -> [UIMenuElement] {
@@ -567,10 +581,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                 try? self.storage.save()
             }
         }
-        let modes = UIMenu(title: "布局", options: .displayInline, children: [
-            action("平铺", "square.grid.2x2", p.mode == .tiles) { $0.mode = .tiles },
-            action("星河", "sparkles", p.mode == .galaxy) { $0.mode = .galaxy }
-        ])
+
         let sizes = UIMenu(title: "片源大小", image: UIImage(systemName: "arrow.up.left.and.arrow.down.right"), children:
             zip(GalleryRules122.gallerySizes, GalleryRules122.gallerySizeTitles).map { size, title in
                 action(title, "square.grid.2x2", p.sizePreset == size) { $0.gallerySize122 = size }
@@ -592,7 +603,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             action("实时视频预览", "play.rectangle", p.previewVideos) { $0.previewVideos.toggle() }
         ])
         let selection = UIAction(title: "多选项目", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.beginSelection193() }
-        return [modes, sizes, sorting, toggles, selection]
+        return [sizes, sorting, toggles, selection]
     }
 
     @objc private func chooseMode() {
@@ -613,8 +624,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                 try? self.storage.save()
             })
         }
-        add("平铺", p.mode == .tiles) { $0.mode = .tiles }
-        add("星河", p.mode == .galaxy) { $0.mode = .galaxy }
+
         add("按拍摄日期分组", (p.groupDates199 ?? true) && (p.sortGallery199 ?? 0) < 2) {
             let nonDateOrder = ($0.sortGallery199 ?? 0) >= 2
             $0.groupDates199 = !($0.groupDates199 ?? true) || nonDateOrder
@@ -1012,7 +1022,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             alert.addAction(UIAlertAction(title: "OK", style: .default)); present(alert, animated: true)
         }
     }
-    func collectionView(_ collectionView: UICollectionView, canMoveItemAt indexPath: IndexPath) -> Bool { !selecting193 && filter == "star" && layout.mode == .tiles }
+    func collectionView(_ collectionView: UICollectionView, canMoveItemAt indexPath: IndexPath) -> Bool { !selecting193 && filter == "star" }
     func collectionView(_ collectionView: UICollectionView, moveItemAt source: IndexPath, to destination: IndexPath) {
         guard filter == "star", shown.indices.contains(source.item), shown.indices.contains(destination.item) else { return }
         let item = shown.remove(at: source.item); shown.insert(item, at: destination.item)
@@ -1027,7 +1037,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             // Enter multi-select explicitly; a pinch may start with one finger.
             return
         }
-        guard filter == "star", layout.mode == .tiles else { return }
+        guard filter == "star" else { return }
         switch gesture.state {
         case .began: if let path = collection.indexPathForItem(at: gesture.location(in: collection)) { collection.beginInteractiveMovementForItem(at: path) }
         case .changed: collection.updateInteractiveMovementTargetPosition(gesture.location(in: collection))
@@ -1084,7 +1094,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
                         point: CGPoint) -> UIContextMenuConfiguration? {
         guard !pinchInProgress, !selecting193, !deleting193, sidebar193 == nil,
-              !(filter == "star" && layout.mode == .tiles), indexPaths.count == 1,
+              !(filter == "star"), indexPaths.count == 1,
               let indexPath = indexPaths.first, shown.indices.contains(indexPath.item) else { return nil }
         let assetID = shown[indexPath.item].localIdentifier
         let thumbnail = (collectionView.cellForItem(at: indexPath) as? MediaCell)?.image.image

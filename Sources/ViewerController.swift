@@ -211,8 +211,13 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         live193.frame = visibleMediaBounds
         playerLayer.frame = visibleMediaBounds
         chrome.frame = CGRect(x: immersive ? safe.left : 0, y: safe.top, width: width, height: 64)
-        topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 8)
-        applyBlurMask(to: topFrost, holdUntil: max(0, safe.top - 4))
+        if traitCollection.userInterfaceIdiom == .pad {
+            topFrost.frame = CGRect(x: 0, y: max(0, safe.top - 14), width: stage.bounds.width, height: 22)
+            applyBlurMask(to: topFrost, holdUntil: 7)
+        } else {
+            topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 8)
+            applyBlurMask(to: topFrost, holdUntil: max(0, safe.top - 4))
+        }
         moreButton193?.frame = CGRect(x: width - 60, y: 8, width: 48, height: 48)
         favorite.frame = CGRect(x: width - 118, y: 8, width: 48, height: 48)
         liveButton199?.frame = CGRect(x: width - 176, y: 8, width: 48, height: 48)

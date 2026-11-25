@@ -57,7 +57,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         }
         #endif
         if p.previewVideos { sections[4].append("limit"); sections[4].append("markLoop"); if p.markerPreview122 == true { sections[4].append("markWindow") } }
-        if p.mode == .galaxy && !p.reducedMotion { sections[1].append("speed") }
+
         if p.videoDoubleTap204 ?? true { sections[3].insert(contentsOf: ["back", "forward"], at: 1) }
         if (p.openAtMarker122 ?? true) || p.markerPreview122 == true { sections[3].append("lead") }
         if !query.isEmpty {
@@ -133,7 +133,6 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         case "activityUnavailable": return "实时活动 · 当前安装包未包含扩展"
         case "preview": return Strings.text("同时预览视频", "Video previews", "動画プレビュー", "同時預覽影片")
         case "limit": return Strings.text("并行视频上限", "Preview limit", "同時動画の上限", "並行影片上限")
-        case "speed": return Strings.text("镜头移动速度", "Camera speed", "カメラの速度", "鏡頭移動速度")
         case "back": return Strings.text("双击左侧回退", "Double-tap left rewind", "左をダブルタップで戻る", "雙擊左側後退")
         case "forward": return Strings.text("双击右侧前进", "Double-tap right forward", "右をダブルタップで進む", "雙擊右側前進")
         case "blur": return Strings.text("静态模糊强度", "Static blur strength", "静的ぼかしの強さ", "靜態模糊強度")
@@ -208,7 +207,6 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         if id == "limit" { cell.detailTextLabel?.text = String(p.maximumPreviews) }
         if id == "back" { cell.detailTextLabel?.text = "\(Int(p.skipBackward)) s" }
         if id == "forward" { cell.detailTextLabel?.text = "\(Int(p.skipForward)) s" }
-        if id == "speed" { cell.detailTextLabel?.text = String(format: "%.1f×", p.sceneSpeed) }
         return cell
     }
     @objc private func toggled(_ sender: UISwitch) {
@@ -275,7 +273,6 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         case "appearance": choices(id, names: [Strings.text("跟随系统", "System", "システム", "跟隨系統"), Strings.text("浅色", "Light", "ライト", "淺色"), Strings.text("深色", "Dark", "ダーク", "深色")], values: ["system", "light", "dark"]) { $0.settings.appearance = Appearance(rawValue: $1)! }
         case "chrome": choices(id, names: [Strings.text("主题色", "Theme", "テーマ", "主題色"), Strings.text("图库融合", "Gallery blend", "写真と調和", "圖庫融合"), Strings.text("流光渐变", "Flowing gradient", "流れるグラデーション", "流光漸層")], values: ["theme", "gallery", "flowing"]) { $0.settings.chrome = ChromeSource(rawValue: $1)! }
         case "limit": number(id, current: Double(storage.state.settings.maximumPreviews), range: 1...16) { $0.settings.maximumPreviews = Int($1) }
-        case "speed": number(id, current: storage.state.settings.sceneSpeed, range: 0.1...3) { $0.settings.sceneSpeed = $1 }
         case "back": number(id, current: storage.state.settings.skipBackward, range: 1...120) { $0.settings.skipBackward = $1 }
         case "forward": number(id, current: storage.state.settings.skipForward, range: 1...120) { $0.settings.skipForward = $1 }
         case "blur": number(id, current: storage.state.settings.blurRadius, range: 0...48) { $0.settings.blurRadius = $1 }

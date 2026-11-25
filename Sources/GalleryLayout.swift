@@ -3,7 +3,7 @@ import Photos
 import AVFoundation
 
 final class GalleryLayout: UICollectionViewLayout {
-    var mode = GalleryMode.tiles { didSet { invalidateLayout() } }
+
     var tileSize: CGFloat = 180 { didSet { invalidateLayout() } }
     var ratios: [CGFloat] = [] { didSet { invalidateLayout() } }
     var square = true { didSet { if oldValue != square { invalidateLayout() } } }
@@ -21,7 +21,7 @@ final class GalleryLayout: UICollectionViewLayout {
     override func prepare() {
         guard let collection = collectionView else { return }
         let available = max(1, collection.bounds.width - collection.adjustedContentInset.left - collection.adjustedContentInset.right)
-        let fingerprint = "\(mode.rawValue)/\(sizePreset)/\(square)/\(names)/\(ratios.hashValue)/\(dayStarts.hashValue)"
+        let fingerprint = "\(sizePreset)/\(square)/\(names)/\(ratios.hashValue)/\(dayStarts.hashValue)"
         guard width != available || key != fingerprint else { return }
         width = available; key = fingerprint; cached.removeAll(keepingCapacity: true); prefixBottom.removeAll(keepingCapacity: true); rowTop.removeAll(keepingCapacity: true); headers.removeAll(keepingCapacity: true)
         let gap: CGFloat = 2, padding: CGFloat = 12, footer: CGFloat = names ? 28 : 0
@@ -37,39 +37,25 @@ final class GalleryLayout: UICollectionViewLayout {
             headers[item] = attr
             return y + 34
         }
-        if mode == .tiles {
-            var y: CGFloat = padding, index = 0
-            while index < ratios.count {
-                y = beginDay(index, y)
-                while boundaries[boundary] <= index { boundary += 1 }
-                let remaining = boundaries[boundary] - index
-                let count = min(columns, remaining)
-                let end = index + count, sum = (index..<end).reduce(CGFloat(0)) { $0 + ratio($1) }
-                let gridHeight = max(1, (inner - CGFloat(columns - 1) * gap) / CGFloat(columns))
-                let fitting = max(1, (inner - CGFloat(count - 1) * gap) / sum)
-                let height = square ? gridHeight : count < columns ? min(gridHeight, fitting) : fitting
-                var x = padding
-                for item in index..<end {
-                    let w = square ? height : (count == columns && item == end - 1 ? padding + inner - x : height * ratio(item))
-                    append(item, CGRect(x: x, y: y, width: w, height: height + footer), row: y)
-                    x += w + gap
-                }
-                index = end; y += height + footer + gap
+        var y: CGFloat = padding, index = 0
+        while index < ratios.count {
+            y = beginDay(index, y)
+            while boundaries[boundary] <= index { boundary += 1 }
+            let remaining = boundaries[boundary] - index
+            let count = min(columns, remaining)
+            let end = index + count, sum = (index..<end).reduce(CGFloat(0)) { $0 + ratio($1) }
+            let gridHeight = max(1, (inner - CGFloat(columns - 1) * gap) / CGFloat(columns))
+            let fitting = max(1, (inner - CGFloat(count - 1) * gap) / sum)
+            let height = square ? gridHeight : count < columns ? min(gridHeight, fitting) : fitting
+            var x = padding
+            for item in index..<end {
+                let w = square ? height : (count == columns && item == end - 1 ? padding + inner - x : height * ratio(item))
+                append(item, CGRect(x: x, y: y, width: w, height: height + footer), row: y)
+                x += w + gap
             }
-            contentHeight = y + padding
-        } else {
-            // Stable shortest-column masonry fills portrait/landscape gaps, preserving aspect.
-            let columnWidth = max(1, (inner - CGFloat(columns - 1) * gap) / CGFloat(columns))
-            var bottoms = Array(repeating: padding, count: columns)
-            for item in ratios.indices {
-                if dayStarts[item] != nil { let y = beginDay(item, bottoms.max() ?? padding); bottoms = Array(repeating: y, count: columns) }
-                let column = bottoms.indices.min { bottoms[$0] < bottoms[$1] }!
-                let y = bottoms[column], height = columnWidth / ratio(item) + footer
-                append(item, CGRect(x: padding + CGFloat(column) * (columnWidth + gap), y: y, width: columnWidth, height: height), row: y)
-                bottoms[column] += height + gap
-            }
-            contentHeight = (bottoms.max() ?? padding) + padding
+            index = end; y += height + footer + gap
         }
+        contentHeight = y + padding
     }
     private func append(_ item: Int, _ frame: CGRect, row: CGFloat) {
         let a = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: item, section: 0)); a.frame = frame; cached.append(a); prefixBottom.append(max(prefixBottom.last ?? 0, frame.maxY)); rowTop.append(row)

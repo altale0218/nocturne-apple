@@ -10,7 +10,7 @@ struct Preferences: Codable {
     var mode = GalleryMode.tiles
     var tileSize: Double = 180
     var showNames = true
-    var showViews = true
+    var showViews = false
     var showDuration = true
     var automaticSync = true
     var previewVideos = true
