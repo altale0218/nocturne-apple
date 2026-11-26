@@ -1,4 +1,6 @@
 import UIKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
 
 enum Theme {
     static let blue = UIColor(red: 0.16, green: 0.41, blue: 0.86, alpha: 1)
@@ -141,6 +143,177 @@ func applyBlurMask(to effect: UIVisualEffectView, holdUntil: CGFloat) {
     mask.image = image
     mask.contentMode = .scaleToFill
     effect.mask = mask
+}
+
+enum GalleryBlurPixels {
+    static let context = CIContext(options: [.cacheIntermediates: false])
+    static func apply(to image: CIImage, radius: Float) -> CIImage? {
+        let extent = image.extent
+        let strength = CIFilter.smoothLinearGradient()
+        strength.point0 = CGPoint(x: extent.midX, y: extent.minY + extent.height * 0.09)
+        strength.point1 = CGPoint(x: extent.midX, y: extent.minY + extent.height * 0.92)
+        strength.color0 = .black
+        strength.color1 = .white
+
+        let blur = CIFilter.maskedVariableBlur()
+        blur.inputImage = image.clampedToExtent()
+        blur.mask = strength.outputImage
+        blur.radius = radius
+        return blur.outputImage?.cropped(to: extent)
+    }
+}
+
+final class GalleryTopBlur: UIImageView {
+    struct Tile {
+        let frame: CGRect
+        let image: UIImage
+        let fillsBounds: Bool
+    }
+
+    private struct Update {
+        let size: CGSize
+        let tiles: [Tile]
+        let base: UIColor
+        let scrollY: CGFloat
+        let epoch: Int
+    }
+
+    private let queue = DispatchQueue(label: "com.nocturne.gallery-top-blur", qos: .userInitiated)
+    private let fade = CAGradientLayer()
+    private var pending: Update?
+    private var rendering = false
+    private var epoch = 0
+    private var renderedY: CGFloat?
+    var onDarknessChanged: ((Bool?) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        contentMode = .scaleToFill
+        fade.colors = [UIColor.black.cgColor, UIColor.black.cgColor,
+                       UIColor.black.withAlphaComponent(0.88).cgColor, UIColor.clear.cgColor]
+        fade.locations = [0, 0.30, 0.70, 1]
+        layer.mask = fade
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fade.frame = bounds
+        CATransaction.commit()
+    }
+
+    func update(tiles: [Tile], base: UIColor, scrollY: CGFloat) {
+        guard !bounds.isEmpty else { return }
+        guard !tiles.isEmpty else {
+            if image != nil || pending != nil || rendering { reset() }
+            return
+        }
+        if let renderedY, abs(renderedY - scrollY) > bounds.height {
+            image = nil
+            self.renderedY = nil
+            onDarknessChanged?(nil)
+        }
+        pending = Update(size: bounds.size, tiles: tiles, base: base, scrollY: scrollY, epoch: epoch)
+        renderPending()
+    }
+
+    func reset() {
+        epoch += 1
+        pending = nil
+        renderedY = nil
+        image = nil
+        onDarknessChanged?(nil)
+    }
+
+    private func renderPending() {
+        guard !rendering, let work = pending else { return }
+        pending = nil
+        rendering = true
+        queue.async { [weak self] in
+            let frame = Self.render(work)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.rendering = false
+                let latestY = self.pending?.scrollY ?? work.scrollY
+                if work.epoch == self.epoch, self.bounds.size == work.size,
+                   abs(latestY - work.scrollY) < work.size.height, let frame {
+                    self.image = frame.image
+                    self.renderedY = work.scrollY
+                    self.onDarknessChanged?(frame.dark)
+                }
+                self.renderPending()
+            }
+        }
+    }
+
+    private nonisolated static func render(_ update: Update) -> (image: UIImage, dark: Bool)? {
+        let scale = min(0.62, 290 / update.size.width)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+        let bounds = CGRect(origin: .zero, size: update.size)
+        let source = UIGraphicsImageRenderer(size: update.size, format: format).image { drawing in
+            let ctx = drawing.cgContext
+            ctx.setFillColor(update.base.cgColor)
+            ctx.fill(bounds)
+
+            // At the start of a section, extend the visible photo colors up behind the title.
+            // Real tile coordinates take over where the grid scrolls into the header.
+            let firstRow = update.tiles.prefix(6)
+            let firstY = max(0, firstRow.first?.frame.minY ?? 0)
+            if firstY > 0 {
+                ctx.saveGState()
+                ctx.clip(to: CGRect(x: 0, y: 0, width: bounds.width, height: min(firstY, bounds.height)))
+                ctx.translateBy(x: 0, y: firstY)
+                ctx.scaleBy(x: 1, y: -1)
+                let width = bounds.width / CGFloat(firstRow.count)
+                for (index, tile) in firstRow.enumerated() {
+                    draw(tile.image, in: CGRect(x: CGFloat(index) * width, y: 0, width: width + 0.7,
+                                                height: max(firstY, tile.frame.height)), fillsBounds: true, context: ctx)
+                }
+                ctx.restoreGState()
+            }
+
+            for tile in update.tiles where tile.frame.intersects(bounds) {
+                draw(tile.image, in: tile.frame, fillsBounds: tile.fillsBounds, context: ctx)
+            }
+        }
+        guard let cgImage = source.cgImage else { return nil }
+        let input = CIImage(cgImage: cgImage)
+        guard let blurred = GalleryBlurPixels.apply(to: input, radius: Float(33 * scale)),
+              let pixels = GalleryBlurPixels.context.createCGImage(blurred, from: input.extent) else { return nil }
+        let sampleRect = CGRect(x: 0, y: pixels.height / 8, width: pixels.width, height: max(1, pixels.height / 2))
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let dark = rgba.withUnsafeMutableBytes { buffer -> Bool in
+            guard let sample = pixels.cropping(to: sampleRect),
+                  let ctx = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                      bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let p = buffer.bindMemory(to: UInt8.self)
+            return 0.2126 * Double(p[0]) + 0.7152 * Double(p[1]) + 0.0722 * Double(p[2]) < 138
+        }
+        return (UIImage(cgImage: pixels, scale: scale, orientation: .up), dark)
+    }
+
+    private nonisolated static func draw(_ image: UIImage, in frame: CGRect, fillsBounds: Bool, context: CGContext) {
+        guard frame.width > 0, frame.height > 0, image.size.width > 0, image.size.height > 0 else { return }
+        let x = frame.width / image.size.width
+        let y = frame.height / image.size.height
+        let scale = fillsBounds ? max(x, y) : min(x, y)
+        let width = image.size.width * scale
+        let height = image.size.height * scale
+        context.saveGState()
+        context.clip(to: frame)
+        image.draw(in: CGRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height))
+        context.restoreGState()
+    }
 }
 
 final class NativeMoreButton: UIButton {

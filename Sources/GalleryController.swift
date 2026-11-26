@@ -11,15 +11,14 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private(set) var collection: UICollectionView!
     private let titleLabel = UILabel()
     private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+    private let photoTopBlur = GalleryTopBlur()
+    private var topBlurScheduled = false
+    private var photoTopIsDark: Bool?
     private let titleFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
     private let gridViewport = UIView()
     private let headerChrome = GalleryHeaderChrome()
     private let returnViewport = UIView()
 
-    private var usesNativeTopBlur: Bool {
-        if #available(iOS 26, *) { return traitCollection.userInterfaceIdiom != .pad }
-        return false
-    }
     private lazy var navButton = Theme.button("line.3.horizontal", target: self, action: #selector(navigate))
     private lazy var moreButton: UIButton = {
         let button = NativeMoreButton(type: .system)
@@ -108,15 +107,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         returnViewport.isUserInteractionEnabled = false
         foreground.addSubview(returnViewport)
         if #available(iOS 26, *) {
-            collection.topEdgeEffect.isHidden = !usesNativeTopBlur
+            collection.topEdgeEffect.isHidden = true
             collection.bottomEdgeEffect.isHidden = true
-            if usesNativeTopBlur {
-                collection.topEdgeEffect.style = .soft
-                let interaction = UIScrollEdgeElementContainerInteraction()
-                interaction.scrollView = collection
-                interaction.edge = .top
-                headerChrome.addInteraction(interaction)
-            }
         }
         scrollThumb.layer.cornerRadius = 14
         scrollThumb.clipsToBounds = true
@@ -144,6 +136,12 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         foreground.addSubview(scrollDate)
         statusFrost.isUserInteractionEnabled = false
         foreground.addSubview(statusFrost)
+        foreground.addSubview(photoTopBlur)
+        photoTopBlur.onDarknessChanged = { [weak self] dark in
+            guard let self, self.photoTopIsDark != dark else { return }
+            self.photoTopIsDark = dark
+            self.refreshHeaderContrast()
+        }
         titleFrost.isUserInteractionEnabled = false
         titleFrost.isHidden = true
         foreground.addSubview(titleFrost)
@@ -193,7 +191,11 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         titleLabel.frame = CGRect(x: titleLeft, y: actionTop, width: max(1, titleRight - titleLeft - 10), height: 48)
         let isPad = traitCollection.userInterfaceIdiom == .pad
         titleFrost.isHidden = !isPad
-        statusFrost.isHidden = usesNativeTopBlur
+        statusFrost.isHidden = !isPad
+        photoTopBlur.isHidden = isPad
+        if !isPad {
+            photoTopBlur.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: safe.top + 98)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if isPad {
@@ -206,9 +208,6 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             titleFrost.layer.cornerRadius = 12
             titleFrost.clipsToBounds = true
             applyBlurMask(to: titleFrost, holdUntil: 0)
-        } else if !usesNativeTopBlur {
-            statusFrost.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: headerBottom + 14)
-            applyBlurMask(to: statusFrost, holdUntil: 0)
         }
         CATransaction.commit()
         let previousTop = collection.contentInset.top, atTop = collection.contentOffset.y <= -collection.contentInset.top + 1
@@ -218,12 +217,13 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         returnViewport.frame = CGRect(x: safe.left, y: safe.top, width: gridViewport.bounds.width,
                                       height: max(0, view.bounds.height - safe.top))
         collection.frame = gridViewport.bounds
-        collection.contentInset.top = headerBottom
+        collection.contentInset.top = isPad ? headerBottom : safe.top + 42
         collection.contentInset.bottom = safe.bottom + 12
         collection.scrollIndicatorInsets = UIEdgeInsets(top: collection.contentInset.top, left: 0, bottom: safe.bottom, right: 0)
         if !placedInsets193 || atTop { collection.contentOffset.y = -collection.contentInset.top }
         else if previousTop != collection.contentInset.top { collection.contentOffset.y += previousTop - collection.contentInset.top }
         placedInsets193 = true
+        scheduleTopBlur()
         let railTop = headerBottom + 12
         scrollRail.frame = CGRect(x: view.bounds.width - safe.right - 34, y: railTop, width: 34,
                                   height: max(0, view.bounds.height - safe.bottom - railTop - 12))
@@ -250,7 +250,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let velocity = pan.velocity(in: view)
         return !selecting193 && abs(velocity.x) > abs(velocity.y) && (sidebar193 == nil ? velocity.x > 0 : velocity.x < 0)
     }
-    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); galleryVisible = true; applyTheme(); startMotion(); updatePreviews() }
+    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); galleryVisible = true; applyTheme(); startMotion(); updatePreviews(); scheduleTopBlur() }
     #if !NOCTURNE_LEGACY
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -291,15 +291,49 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
     }
 
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        let darkBehindStatusBar = sidebar193 == nil ? (photoTopIsDark ?? dark) : dark
+        return darkBehindStatusBar ? .lightContent : .darkContent
+    }
+
+    private func refreshHeaderContrast() {
+        let darkBehindHeader = photoTopIsDark ?? dark
+        titleLabel.textColor = Theme.text(darkBehindHeader)
+        for button in [navButton, moreButton, selectionMore] {
+            button.tintColor = Theme.text(darkBehindHeader)
+        }
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
+    private func scheduleTopBlur() {
+        guard !topBlurScheduled, isViewLoaded, !photoTopBlur.isHidden else { return }
+        topBlurScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { [weak self] in
+            guard let self else { return }
+            self.topBlurScheduled = false
+            guard self.view.window != nil, self.galleryVisible, self.storage.isUnlocked193 else { return }
+            let limit = self.photoTopBlur.bounds.height
+            let tiles = self.collection.visibleCells.compactMap { visible -> GalleryTopBlur.Tile? in
+                guard let cell = visible as? MediaCell, let poster = cell.image.image else { return nil }
+                let frame = cell.image.convert(cell.image.bounds, to: self.photoTopBlur)
+                guard frame.maxY > 0, frame.minY < limit + max(72, frame.height) else { return nil }
+                return GalleryTopBlur.Tile(frame: frame, image: poster, fillsBounds: cell.image.contentMode == .scaleAspectFill)
+            }.sorted { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
+            self.photoTopBlur.update(tiles: Array(tiles.prefix(20)), base: Theme.background(self.dark),
+                                     scrollY: self.collection.contentOffset.y)
+        }
+    }
+
     private func refreshThemeColors() {
-        view.backgroundColor = Theme.background(dark); titleLabel.textColor = Theme.text(dark)
+        view.backgroundColor = Theme.background(dark)
+        refreshHeaderContrast()
         let base = Theme.background(dark)
         for button in [navButton, moreButton, selectionMore] {
-            button.tintColor = Theme.text(dark)
             if #available(iOS 26, *) { button.backgroundColor = .clear }
             else { button.backgroundColor = base.withAlphaComponent(0.68) }
         }
         foreground.backgroundColor = base
+        scheduleTopBlur()
         sidebar193?.subviews.first?.backgroundColor = base
         drawerDismissControl?.backgroundColor = UIColor.black.withAlphaComponent(dark ? 0.16 : 0.06)
         if storage.state.settings.mode != .tiles {
@@ -434,6 +468,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     func collectionView(_ collectionView: UICollectionView, willDisplay collectionCell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         guard let cell = collectionCell as? MediaCell, shown.indices.contains(indexPath.item) else { return }
         loadVisiblePoster(cell, asset: shown[indexPath.item])
+        scheduleTopBlur()
     }
 
     private func loadVisiblePoster(_ cell: MediaCell, asset: MediaAsset193) {
@@ -447,6 +482,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                 guard let self, let cell, self.visiblePosterTokens[key] == token,
                       cell.represented == id, cell.image.image == nil else { return }
                 cell.image.image = image
+                self.scheduleTopBlur()
             }
             if request != PHInvalidImageRequestID { visiblePosters[key] = request }
         }
@@ -454,6 +490,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         repository.thumbnail(asset) { [weak self, weak cell] image in
             guard let self, let cell, let image, self.visiblePosterTokens[key] == token, cell.represented == id else { return }
             cell.image.image = image
+            self.scheduleTopBlur()
             if let request = self.visiblePosters.removeValue(forKey: key) { self.repository.manager.cancelImageRequest(request) }
         }
     }
@@ -534,6 +571,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                     }
                 }
                 updatePreviews()
+            scheduleTopBlur()
             }
             return
         }
@@ -546,6 +584,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         updateScrollRail193()
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        scheduleTopBlur()
         updateScrollRail193()
         guard !previewScheduled else { return }; previewScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.previewScheduled = false; self?.updatePreviews() }
@@ -1003,6 +1042,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
         overlay.accessibilityViewIsModal = true
         sidebar193 = overlay
+        setNeedsStatusBarAppearanceUpdate()
         foreground.addSubview(scrim)
         drawerDismissControl = scrim
         for child in foreground.subviews where child !== scrim { child.accessibilityElementsHidden = true }
@@ -1054,6 +1094,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                 for child in foreground.subviews { child.accessibilityElementsHidden = false }
             }
             self?.sidebar193 = nil
+            self?.setNeedsStatusBarAppearanceUpdate()
             self?.sidebarRows193.removeAll()
             completion?()
         }
@@ -1283,12 +1324,13 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             galleryVisible = true
             startMotion()
             updatePreviews()
+            scheduleTopBlur()
         }
         #if !NOCTURNE_LEGACY
         scheduleDuplicateAnalysis()
         #endif
     }
-    @objc private func enteredBackground() { galleryVisible = false; stopMotion(); previews.values.forEach { $0.pause() }; if let record = clock.finish() { storage.update { $0.sessions.append(record) } }; try? storage.save() }
+    @objc private func enteredBackground() { galleryVisible = false; photoTopBlur.reset(); stopMotion(); previews.values.forEach { $0.pause() }; if let record = clock.finish() { storage.update { $0.sessions.append(record) } }; try? storage.save() }
     func showRelease() {
         guard storage.state.settings.seenRelease != Release.version else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
