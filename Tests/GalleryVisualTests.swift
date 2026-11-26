@@ -53,11 +53,12 @@ final class GalleryVisualTests: XCTestCase {
         openSettings(in: app)
         XCTAssertTrue(accent.waitForExistence(timeout: 20))
         XCTAssertEqual(accent.value as? String, selected)
+        app.terminate()
     }
 
     @MainActor
     private func openSettings(in app: XCUIApplication) {
-        let nav = app.buttons["line.3.horizontal"].firstMatch
+        let nav = app.buttons["导航菜单"].firstMatch
         XCTAssertTrue(nav.waitForExistence(timeout: 20))
         nav.tap()
         let settings = app.buttons["设置"].firstMatch

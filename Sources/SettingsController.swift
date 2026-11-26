@@ -933,8 +933,14 @@ private final class AccentPaletteController: UIViewController {
         colorWell.addTarget(self, action: #selector(refreshSelection), for: .valueChanged)
         hexLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
         hexLabel.textColor = .label
-        hexLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let preview = UIStackView(arrangedSubviews: [colorWell, hexLabel])
+        let colorLabel = UILabel()
+        colorLabel.text = customColor
+        colorLabel.font = .preferredFont(forTextStyle: .subheadline)
+        colorLabel.textColor = .secondaryLabel
+        colorLabel.isAccessibilityElement = false
+        let colorDetails = UIStackView(arrangedSubviews: [colorLabel, hexLabel])
+        colorDetails.axis = .vertical
+        let preview = UIStackView(arrangedSubviews: [colorWell, colorDetails])
         preview.spacing = 16
         preview.alignment = .center
         colorWell.widthAnchor.constraint(equalToConstant: 48).isActive = true
