@@ -11,7 +11,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private(set) var collection: UICollectionView!
     private let titleLabel = UILabel()
     private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
-    private let photoTopBlur = GalleryTopBlur()
+    private let photoTopBlur = GalleryTopBlur(frame: .zero)
     private var topBlurScheduled = false
     private var photoTopIsDark: Bool?
     private let titleFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
