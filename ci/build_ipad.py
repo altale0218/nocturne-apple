@@ -184,14 +184,19 @@ def main():
             '-configuration', 'Debug', '-sdk', 'iphonesimulator',
             '-derivedDataPath', '.build/Simulator',
         ]
+        if os.environ.get('GITHUB_REF_NAME', '').endswith('-gallery-frost-ui'):
+            gallery = simulators['iPhone']
+            subprocess.Popen(['xcrun', 'simctl', 'boot', gallery[1]], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            run(simulator_build + ['-destination', 'generic/platform=iOS Simulator', 'build'],
+                'gallery-simulator-build.log', env, 480)
+            app = ROOT / '.build/Simulator/Build/Products/Debug-iphonesimulator/Nocturne.app'
+            capture_gallery(gallery, app, env)
+            build_device(base, env, report)
+            return
         run(simulator_build + ['-destination', 'generic/platform=iOS Simulator',
                               'ENABLE_TESTABILITY=YES', 'build-for-testing'],
             'simulator-build.log', env)
         simulator_app = ROOT / '.build/Simulator/Build/Products/Debug-iphonesimulator/Nocturne.app'
-        if os.environ.get('GITHUB_REF_NAME', '').endswith('-gallery-frost-ui'):
-            capture_gallery(simulators['iPhone'], simulator_app, env)
-            build_device(base, env, report)
-            return
         for family, (model, udid) in simulators.items():
             report['simulators'][family] = run_simulator_tests(family, model, udid, simulator_app, simulator_build, env)
         report['nativeTestsPassed']=True

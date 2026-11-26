@@ -27,7 +27,7 @@
     "contents": "read"
   },
   "concurrency": {
-    "group": "nocturne-apple-native-build-${{ contains(github.ref_name, '-mac26intel-') && 'mac26intel' || contains(github.ref_name, '-mac26-') && 'mac26' || contains(github.ref_name, '-intel-') && 'intel' || 'default' }}",
+    "group": "nocturne-apple-native-build-${{ contains(github.ref_name, '-lite-') && 'lite-' || '' }}${{ contains(github.ref_name, '-mac26intel-') && 'mac26intel' || contains(github.ref_name, '-mac26-') && 'mac26' || contains(github.ref_name, '-intel-') && 'intel' || 'default' }}",
     "cancel-in-progress": false
   },
   "jobs": {
