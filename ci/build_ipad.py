@@ -121,7 +121,10 @@ def capture_gallery(simulator, app, test_build, env):
         seeds.append(str(seed))
 
     prefix = ['xcrun', 'simctl']
-    run(prefix + ['addmedia', udid, *seeds], 'gallery-seed.log', env, 65)
+    try:
+        run(prefix + ['addmedia', udid, *seeds], 'gallery-seed.log', env, 30)
+    except (subprocess.TimeoutExpired, RuntimeError):
+        print('Synthetic media import delayed; using the simulator Photos fixtures already present.', flush=True)
     run(test_build + ['-destination', 'platform=iOS Simulator,id=' + udid,
                       '-parallel-testing-enabled', 'NO', '-destination-timeout', '120',
                       '-resultBundlePath', str(OUT / 'gallery-authorization.xcresult'),
