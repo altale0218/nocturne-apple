@@ -189,10 +189,9 @@ def main():
         ]
         if os.environ.get('GITHUB_REF_NAME', '').endswith('-gallery-frost-ui'):
             gallery = simulators['iPhone']
-            subprocess.Popen(['xcrun', 'simctl', 'boot', gallery[1]], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             visual_build = [part if part != 'Nocturne' else 'GalleryVisual' for part in simulator_build]
             run(visual_build + ['-destination', 'generic/platform=iOS Simulator', 'build-for-testing'],
-                'gallery-simulator-build.log', env, 480)
+                'gallery-simulator-build.log', env, 660)
             app = ROOT / '.build/Simulator/Build/Products/Debug-iphonesimulator/Nocturne.app'
             capture_gallery(gallery, app, visual_build, env)
             build_device(base, env, report)
