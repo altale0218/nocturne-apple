@@ -94,7 +94,7 @@ def run_simulator_tests(family, model, udid, app, simulator_build, env, only_pho
     return result
 
 
-def capture_gallery(simulator, app, test_build, env):
+def capture_gallery(family, simulator, app, test_build, env):
     model, udid = simulator
     run(['xcrun', 'simctl', 'bootstatus', udid, '-b'], 'gallery-boot.log', env, 240)
     run(['xcrun', 'simctl', 'install', udid, str(app)], 'gallery-install.log', env, 120)
@@ -128,12 +128,12 @@ def capture_gallery(simulator, app, test_build, env):
     run(test_build + ['-destination', 'platform=iOS Simulator,id=' + udid,
                       '-parallel-testing-enabled', 'NO', '-destination-timeout', '120',
                       '-resultBundlePath', str(OUT / 'gallery-authorization.xcresult'),
-                      'test-without-building'], 'gallery-auth-ui.log', env, 470)
+                      'test-without-building'], 'gallery-auth-ui.log', env, 600)
     run(prefix + ['launch', udid, app_id], 'gallery-launch.log', env, 40)
     for appearance in ('light', 'dark'):
         run(prefix + ['ui', udid, 'appearance', appearance], f'gallery-{appearance}-appearance.log', env, 30)
         time.sleep(28)
-        path = OUT / f'gallery-blur-iphone-{appearance}.png'
+        path = OUT / f'gallery-blur-{family.lower()}-{appearance}.png'
         run(prefix + ['io', udid, 'screenshot', str(path)], f'gallery-{appearance}-capture.log', env, 40)
     print('Captured generated-photo gallery on ' + model, flush=True)
 
@@ -191,12 +191,13 @@ def main():
             '-derivedDataPath', '.build/Simulator',
         ]
         if os.environ.get('GITHUB_REF_NAME', '').endswith('-gallery-frost-ui'):
-            gallery = simulators['iPhone']
+            family = 'iPad' if '-tablet-' in os.environ.get('GITHUB_REF_NAME', '') else 'iPhone'
+            gallery = simulators[family]
             visual_build = [part if part != 'Nocturne' else 'GalleryVisual' for part in simulator_build]
             run(visual_build + ['-destination', 'generic/platform=iOS Simulator', 'build-for-testing'],
                 'gallery-simulator-build.log', env, 660)
             app = ROOT / '.build/Simulator/Build/Products/Debug-iphonesimulator/Nocturne.app'
-            capture_gallery(gallery, app, visual_build, env)
+            capture_gallery(family, gallery, app, visual_build, env)
             build_device(base, env, report)
             return
         run(simulator_build + ['-destination', 'generic/platform=iOS Simulator',

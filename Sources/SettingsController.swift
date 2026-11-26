@@ -202,6 +202,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         if id == "language" { cell.detailTextLabel?.text = Strings.language }
         if id == "biometric" { cell.detailTextLabel?.text = storage.envelope.biometric193 == true ? "已启用" : "未启用" }
         if id == "appearance" { cell.detailTextLabel?.text = p.appearance.rawValue }
+        cell.accessibilityIdentifier = id == "accent" ? "settings-accent" : nil
         if id == "accent" {
             let swatch = UIView(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
             swatch.backgroundColor = Theme.accent(p.accentHex)
@@ -510,12 +511,25 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
     }
     private func chooseAccent() {
         if #available(iOS 14, *) {
-            let picker = UIColorPickerViewController()
-            picker.title = label("accent")
-            picker.supportsAlpha = false
-            picker.selectedColor = Theme.accent(storage.state.settings.accentHex)
-            picker.delegate = self
-            present(picker, animated: true)
+            let palette = AccentPaletteController(title: label("accent"),
+                                                  color: Theme.accent(storage.state.settings.accentHex))
+            palette.applyColor = { [weak self] hex in
+                guard let self else { return false }
+                let previous = self.storage.state.settings.accentHex
+                guard previous != hex else { return true }
+                self.storage.update { $0.settings.accentHex = hex }
+                do {
+                    try self.storage.save()
+                } catch {
+                    self.storage.update { $0.settings.accentHex = previous }
+                    return false
+                }
+                self.applyAppearance()
+                self.tableView.reloadData()
+                self.applyGallerySettings()
+                return true
+            }
+            navigationController?.pushViewController(palette, animated: true)
         } else {
             choices("accent", names: ["Blue", "Teal", "Purple", "Red", "Orange"],
                     values: ["#2969DB", "#356F67", "#7454AA", "#BD3650", "#B85D24"]) { $0.settings.accentHex = $1 }
@@ -880,16 +894,126 @@ private enum AppleUpdateNetwork {
 }
 
 @available(iOS 14.0, *)
-extension SettingsController: UIColorPickerViewControllerDelegate {
-    func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
+private final class AccentPaletteController: UIViewController {
+    var applyColor: ((String) -> Bool)?
+    private let colorWell = UIColorWell()
+    private let hexLabel = UILabel()
+    private var swatches: [UIButton] = []
+    private let colors: [(label: String, hex: String)] = [
+        (Strings.text("蓝色", "Blue", "ブルー", "藍色"), "#2969DB"),
+        (Strings.text("青色", "Teal", "ティール", "青色"), "#356F67"),
+        (Strings.text("绿色", "Green", "グリーン", "綠色"), "#268044"),
+        (Strings.text("紫色", "Purple", "パープル", "紫色"), "#7454AA"),
+        (Strings.text("红色", "Red", "レッド", "紅色"), "#BD3650"),
+        (Strings.text("橙色", "Orange", "オレンジ", "橙色"), "#B85D24")
+    ]
+
+    init(title: String, color: UIColor) {
+        super.init(nibName: nil, bundle: nil)
+        self.title = title
+        colorWell.selectedColor = color
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemGroupedBackground
+        navigationItem.largeTitleDisplayMode = .never
+        navigationItem.leftBarButtonItem = UIBarButtonItem(title: Strings.cancel, style: .plain,
+                                                            target: self, action: #selector(cancel))
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: Strings.text("应用", "Apply", "適用", "套用"), style: .done,
+            target: self, action: #selector(apply))
+
+        let customColor = Strings.text("自选颜色", "Custom color", "カスタムカラー", "自選顏色")
+        colorWell.title = customColor
+        colorWell.accessibilityLabel = customColor
+        colorWell.supportsAlpha = false
+        colorWell.addTarget(self, action: #selector(refreshSelection), for: .valueChanged)
+        hexLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
+        hexLabel.textColor = .label
+        hexLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let preview = UIStackView(arrangedSubviews: [colorWell, hexLabel])
+        preview.spacing = 16
+        preview.alignment = .center
+        colorWell.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        preview.heightAnchor.constraint(equalToConstant: 52).isActive = true
+
+        let presets = UIStackView()
+        presets.axis = .vertical
+        presets.spacing = 12
+        for start in stride(from: 0, to: colors.count, by: 3) {
+            let row = UIStackView()
+            row.distribution = .fillEqually
+            row.spacing = 12
+            for index in start..<min(start + 3, colors.count) {
+                let entry = colors[index]
+                let button = UIButton(type: .system)
+                button.backgroundColor = Theme.accent(entry.hex)
+                button.tintColor = .white
+                button.layer.cornerRadius = 12
+                button.heightAnchor.constraint(equalToConstant: 50).isActive = true
+                button.accessibilityLabel = entry.label
+                button.addAction(UIAction { [weak self] _ in
+                    self?.colorWell.selectedColor = Theme.accent(entry.hex)
+                    self?.refreshSelection()
+                }, for: .touchUpInside)
+                swatches.append(button)
+                row.addArrangedSubview(button)
+            }
+            presets.addArrangedSubview(row)
+        }
+
+        let stack = UIStackView(arrangedSubviews: [preview, presets])
+        stack.axis = .vertical
+        stack.spacing = 20
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        let safe = view.safeAreaLayoutGuide
+        let width = stack.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -40)
+        width.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            width, stack.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
+            stack.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            stack.topAnchor.constraint(equalTo: safe.topAnchor, constant: 20)
+        ])
+        refreshSelection()
+    }
+
+    private var selectedHex: String? {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-        guard viewController.selectedColor.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return }
-        let channels = [red, green, blue].map { Int((min(1, max(0, $0)) * 255).rounded()) }
-        let value = String(format: "#%02X%02X%02X", channels[0], channels[1], channels[2])
-        storage.update { $0.settings.accentHex = value }
-        try? storage.save()
-        applyAppearance()
-        tableView.reloadData()
-        applyGallerySettings()
+        guard colorWell.selectedColor?.getRed(&red, green: &green, blue: &blue, alpha: &alpha) == true else { return nil }
+        let rgb = [red, green, blue].map { Int((min(1, max(0, $0)) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", rgb[0], rgb[1], rgb[2])
+    }
+
+    @objc private func refreshSelection() {
+        let hex = selectedHex
+        hexLabel.text = hex
+        navigationItem.rightBarButtonItem?.isEnabled = hex != nil
+        for (index, button) in swatches.enumerated() {
+            let selected = colors[index].hex == hex
+            button.setImage(selected ? UIImage(systemName: "checkmark") : nil, for: .normal)
+            button.accessibilityTraits = selected ? [.button, .selected] : .button
+        }
+    }
+
+    @objc private func cancel() {
+        navigationController?.popViewController(animated: true)
+    }
+
+    @objc private func apply() {
+        guard let hex = selectedHex else { return }
+        if applyColor?(hex) == true {
+            navigationController?.popViewController(animated: true)
+        } else {
+            let alert = UIAlertController(
+                title: Strings.text("无法保存主题色", "Couldn’t save the accent color", "アクセントカラーを保存できませんでした", "無法儲存主題色"),
+                message: Strings.text("请重试。", "Try again.", "もう一度お試しください。", "請再試一次。"),
+                preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            present(alert, animated: true)
+        }
     }
 }

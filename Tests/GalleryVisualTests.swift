@@ -2,7 +2,7 @@ import XCTest
 
 final class GalleryVisualTests: XCTestCase {
     @MainActor
-    func testAuthorizeFixturePhotos() {
+    func testGalleryAndAccentPalette() {
         continueAfterFailure = false
 
         let app = XCUIApplication()
@@ -10,10 +10,66 @@ final class GalleryVisualTests: XCTestCase {
         let allow = springboard.buttons["Allow Full Access"].firstMatch
 
         app.launch()
-        if allow.waitForExistence(timeout: 45) {
+        if allow.waitForExistence(timeout: 35) {
             allow.tap()
             XCTAssertTrue(allow.waitForNonExistence(timeout: 25))
         }
-        XCTAssertTrue(app.staticTexts["图库"].firstMatch.waitForExistence(timeout: 25))
+        let gallery = app.collectionViews.firstMatch
+        XCTAssertTrue(gallery.waitForExistence(timeout: 30))
+        let release = app.alerts.buttons["OK"].firstMatch
+        if release.waitForExistence(timeout: 12) { release.tap() }
+        XCTAssertTrue(app.staticTexts["图库"].firstMatch.waitForExistence(timeout: 20))
+        attach("gallery-at-top")
+        gallery.swipeUp(velocity: .slow)
+        attach("gallery-after-scroll")
+        gallery.swipeDown(velocity: .fast)
+
+        openSettings(in: app)
+        let accent = app.descendants(matching: .any)["settings-accent"].firstMatch
+        XCTAssertTrue(accent.waitForExistence(timeout: 20))
+        XCTAssertTrue(accent.isHittable)
+        let original = accent.value as? String
+        accent.tap()
+        let alternative = original == "#7454AA" ? "红色" : "紫色"
+        let selected = alternative == "红色" ? "#BD3650" : "#7454AA"
+        let swatch = app.buttons[alternative]
+        XCTAssertTrue(swatch.waitForExistence(timeout: 10))
+        swatch.tap()
+        let apply = app.buttons["应用"]
+        XCTAssertTrue(apply.isEnabled)
+        attach("accent-selected")
+        app.buttons["取消"].tap()
+        XCTAssertTrue(accent.waitForExistence(timeout: 8))
+        XCTAssertEqual(accent.value as? String, original)
+
+        accent.tap()
+        swatch.tap()
+        apply.tap()
+        XCTAssertTrue(accent.waitForExistence(timeout: 8))
+        XCTAssertEqual(accent.value as? String, selected)
+
+        app.terminate()
+        app.launch()
+        openSettings(in: app)
+        XCTAssertTrue(accent.waitForExistence(timeout: 20))
+        XCTAssertEqual(accent.value as? String, selected)
+    }
+
+    @MainActor
+    private func openSettings(in app: XCUIApplication) {
+        let nav = app.buttons["line.3.horizontal"].firstMatch
+        XCTAssertTrue(nav.waitForExistence(timeout: 20))
+        nav.tap()
+        let settings = app.buttons["设置"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+    }
+
+    @MainActor
+    private func attach(_ name: String) {
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
 }

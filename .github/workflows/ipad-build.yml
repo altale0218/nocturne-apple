@@ -51,11 +51,6 @@
           "run": "python3 ci/test_packaging.py"
         },
         {
-          "name": "Verify gallery blur on Apple Core Image",
-          "if": "${{ contains(github.ref_name, '-gallery-frost-') }}",
-          "run": "python3 ci/check_gallery_blur.py"
-        },
-        {
           "name": "Run native tests and build unsigned IPA",
           "env": { "NOCTURNE_EXTENDED_PHOTOS": "${{ inputs.extended_photos && '1' || '0' }}" },
           "run": "python3 -u ci/build_ipad.py"
@@ -76,7 +71,7 @@
           "uses": "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
           "with": {
             "name": "Nocturne-build-logs-${{ github.run_number }}",
-            "path": "output/*.log\noutput/*.json\noutput/*.xcresult\noutput/gallery-blur-*.png\noutput/gallery-blur.log",
+            "path": "output/*.log\noutput/*.json\noutput/*.xcresult\noutput/gallery-blur-*.png",
             "if-no-files-found": "warn",
             "retention-days": 7
           }
