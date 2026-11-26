@@ -94,6 +94,44 @@ def run_simulator_tests(family, model, udid, app, simulator_build, env, only_pho
     return result
 
 
+def capture_gallery(simulator, app, env):
+    model, udid = simulator
+    run(['xcrun', 'simctl', 'bootstatus', udid, '-b'], 'gallery-boot.log', env, 240)
+    run(['xcrun', 'simctl', 'install', udid, str(app)], 'gallery-install.log', env, 120)
+    app_id = plistlib.loads((app / 'Info.plist').read_bytes())['CFBundleIdentifier']
+
+    def chunk(label, payload):
+        return struct.pack('>I', len(payload)) + label + payload + struct.pack('>I', zlib.crc32(label + payload))
+
+    width = 240
+    palette = [(35, 142, 187), (182, 72, 48), (52, 147, 76), (119, 79, 156),
+               (203, 138, 39), (48, 98, 148)]
+    seeds = []
+    for index, color in enumerate(palette):
+        seed = OUT / f'synthetic-gallery-{index}.png'
+        rows = bytearray()
+        for y in range(width):
+            rows.append(0)
+            for x in range(width):
+                tone = (26 if (x + y + 23 * index) % 61 < 31 else -22) + (21 if x > width // 2 else -21)
+                rows.extend(max(0, min(255, channel + tone)) for channel in color)
+        seed.write_bytes(b'\x89PNG\r\n\x1a\n' +
+                         chunk(b'IHDR', struct.pack('>2I5B', width, width, 8, 2, 0, 0, 0)) +
+                         chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+        seeds.append(str(seed))
+
+    prefix = ['xcrun', 'simctl']
+    run(prefix + ['addmedia', udid, *seeds], 'gallery-seed.log', env, 65)
+    run(prefix + ['privacy', udid, 'grant', 'photos', app_id], 'gallery-permission.log', env, 40)
+    run(prefix + ['launch', udid, app_id], 'gallery-launch.log', env, 40)
+    for appearance in ('light', 'dark'):
+        run(prefix + ['ui', udid, 'appearance', appearance], f'gallery-{appearance}-appearance.log', env, 30)
+        time.sleep(8)
+        path = OUT / f'gallery-blur-iphone-{appearance}.png'
+        run(prefix + ['io', udid, 'screenshot', str(path)], f'gallery-{appearance}-capture.log', env, 40)
+    print('Captured generated-photo gallery on ' + model, flush=True)
+
+
 def build_device(base, env, report):
     run(base+['-configuration','Release','-sdk','iphoneos','-destination','generic/platform=iOS','-derivedDataPath','.build/Device','CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=','build'],'device-build.log',env,900)
     app=ROOT/'.build/Device/Build/Products/Release-iphoneos/Nocturne.app'
@@ -150,6 +188,10 @@ def main():
                               'ENABLE_TESTABILITY=YES', 'build-for-testing'],
             'simulator-build.log', env)
         simulator_app = ROOT / '.build/Simulator/Build/Products/Debug-iphonesimulator/Nocturne.app'
+        if os.environ.get('GITHUB_REF_NAME', '').endswith('-gallery-frost-ui'):
+            capture_gallery(simulators['iPhone'], simulator_app, env)
+            build_device(base, env, report)
+            return
         for family, (model, udid) in simulators.items():
             report['simulators'][family] = run_simulator_tests(family, model, udid, simulator_app, simulator_build, env)
         report['nativeTestsPassed']=True
