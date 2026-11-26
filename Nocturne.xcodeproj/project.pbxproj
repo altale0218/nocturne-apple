@@ -5,6 +5,19 @@
   };
   "objectVersion" = 56;
   "objects" = {
+    "B20260000000000000000001" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "Tests/GalleryVisualTests.swift"; "sourceTree" = "SOURCE_ROOT"; };
+    "B20260000000000000000002" = { "isa" = "PBXBuildFile"; "fileRef" = "B20260000000000000000001"; };
+    "B20260000000000000000003" = { "isa" = "PBXFileReference"; "explicitFileType" = "wrapper.cfbundle"; "path" = "GalleryVisualTests.xctest"; "sourceTree" = "BUILT_PRODUCTS_DIR"; };
+    "B20260000000000000000004" = { "isa" = "PBXSourcesBuildPhase"; "buildActionMask" = 2147483647; "files" = ("B20260000000000000000002",); "runOnlyForDeploymentPostprocessing" = 0; };
+    "B20260000000000000000005" = { "isa" = "XCBuildConfiguration"; "name" = "Debug"; "buildSettings" = {
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-"; "GENERATE_INFOPLIST_FILE" = "YES";
+        "IPHONEOS_DEPLOYMENT_TARGET" = "15.0"; "PRODUCT_BUNDLE_IDENTIFIER" = "com.nocturne.gallery.visual-tests";
+        "PRODUCT_NAME" = "GalleryVisualTests"; "SDKROOT" = "iphoneos"; "SWIFT_VERSION" = "5.0";
+        "TEST_TARGET_NAME" = "Nocturne"; "TARGETED_DEVICE_FAMILY" = "1,2";
+      }; };
+    "B20260000000000000000006" = { "isa" = "XCConfigurationList"; "buildConfigurations" = ("B20260000000000000000005",); "defaultConfigurationIsVisible" = 0; "defaultConfigurationName" = "Debug"; };
+    "B20260000000000000000007" = { "isa" = "PBXNativeTarget"; "buildConfigurationList" = "B20260000000000000000006"; "buildPhases" = ("B20260000000000000000004",); "buildRules" = (); "dependencies" = ("78C8CF7A39826A2CD67B14A5",); "name" = "GalleryVisualTests"; "productName" = "GalleryVisualTests"; "productReference" = "B20260000000000000000003"; "productType" = "com.apple.product-type.bundle.ui-testing"; };
+
     "A20260000000000000000001" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "Sources/TaskActivity.swift"; "sourceTree" = "SOURCE_ROOT"; };
     "A20260000000000000000002" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "Sources/TaskActivityWidget.swift"; "sourceTree" = "SOURCE_ROOT"; };
     "A20260000000000000000003" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "Sources/TaskActivityController.swift"; "sourceTree" = "SOURCE_ROOT"; };
@@ -855,6 +868,7 @@
         "83F400C2D4ADECC1E1568F9B",
         "E257553721594F19A2271D65",
         "8D595B3F2088CA26B37C2E4B",
+        "B20260000000000000000003",
       );
       "name" = "Products";
       "sourceTree" = "<group>";
@@ -961,6 +975,7 @@
         "27EFB0F23E073FF7355A26BA",
         "0CB25BB09F917B2FE04AA3D5",
         "575AD2D6EA9D08471F024672",
+        "B20260000000000000000007",
       );
     };
     "306018256CF9D5F1368ECA5B" = {
