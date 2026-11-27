@@ -164,8 +164,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     }
     private func styleChromeButton(_ button: UIButton, symbol: String) {
         button.layer.cornerRadius = 24
-        let glassTint = UIColor(white: 0.16, alpha: 1)
-        button.backgroundColor = glassTint.withAlphaComponent(0.88)
+        button.backgroundColor = UIColor(white: 0.12, alpha: 0.52)
         button.tintColor = .white
         let iconStyle = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
         let icon = UIImage(systemName: symbol, withConfiguration: symbol == "heart" ? nil : iconStyle)?
@@ -173,10 +172,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         if #available(iOS 15, *) {
             var configuration = UIButton.Configuration.plain()
             if #available(iOS 26, *) {
-                configuration = .prominentGlass()
-                button.overrideUserInterfaceStyle = .dark
-                button.tintColor = glassTint
-                configuration.baseBackgroundColor = glassTint
+                configuration = .glass()
+                configuration.baseBackgroundColor = UIColor(white: 0.12, alpha: 0.36)
                 button.backgroundColor = .clear
             }
             configuration.image = icon

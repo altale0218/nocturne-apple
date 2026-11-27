@@ -144,27 +144,6 @@ func applyBlurMask(to effect: UIVisualEffectView, holdUntil: CGFloat) {
 }
 
 
-func applyTitleBlurMask(to effect: UIVisualEffectView) {
-    let bounds = effect.bounds
-    guard bounds.width > 0, bounds.height > 0, effect.mask?.frame != bounds else { return }
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
-    let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { renderer in
-        let context = renderer.cgContext
-        context.translateBy(x: bounds.midX, y: bounds.midY)
-        context.scaleBy(x: bounds.width / 2, y: bounds.height / 2)
-        let opacity: [CGFloat] = [1, 1, 0.58, 0]
-        let colors = opacity.map { UIColor(white: 0, alpha: $0).cgColor } as CFArray
-        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
-                                        locations: [0, 0.45, 0.74, 1]) else { return }
-        context.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0,
-                                   endCenter: .zero, endRadius: 1, options: [])
-    }
-    let mask = UIImageView(frame: bounds)
-    mask.image = image
-    effect.mask = mask
-}
-
 final class NativeMoreButton: UIButton {
     var onOpeningChanged: ((Bool) -> Void)?
 

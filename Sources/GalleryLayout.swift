@@ -98,6 +98,7 @@ final class MediaCell: UICollectionViewCell {
     let image = UIImageView(), name = UILabel(), facts = UILabel(), videoIcon = UILabel()
     let videoLayer = AVPlayerLayer()
     let protectedBadge193 = UIImageView(), selectionBadge193 = UILabel()
+    let syncBadge = UIImageView()
     var rankText: String?
     var represented = ""
     var showName = true
@@ -117,6 +118,17 @@ final class MediaCell: UICollectionViewCell {
         if #available(iOS 13, *) { protectedBadge193.image = UIImage(systemName: "shield") }; protectedBadge193.tintColor = Theme.blue; protectedBadge193.contentMode = .scaleAspectFit; contentView.addSubview(protectedBadge193)
         selectionBadge193.textColor = .white; selectionBadge193.textAlignment = .center; selectionBadge193.font = .systemFont(ofSize: 16, weight: .semibold); selectionBadge193.layer.cornerRadius = 12; selectionBadge193.clipsToBounds = true; selectionBadge193.isHidden = true; contentView.addSubview(selectionBadge193)
         protectedBadge193.isHidden = true
+        if #available(iOS 13, *) {
+            syncBadge.image = UIImage(systemName: "checkmark.icloud.fill")
+            syncBadge.preferredSymbolConfiguration = .init(pointSize: 13, weight: .semibold)
+        }
+        syncBadge.tintColor = .white
+        syncBadge.backgroundColor = UIColor(white: 0, alpha: 0.48)
+        syncBadge.contentMode = .center
+        syncBadge.layer.cornerRadius = 10
+        syncBadge.clipsToBounds = true
+        syncBadge.isHidden = true
+        contentView.addSubview(syncBadge)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func selection193(active: Bool, selected: Bool) {
@@ -136,8 +148,9 @@ final class MediaCell: UICollectionViewCell {
         videoIcon.frame = CGRect(x: 8, y: 8, width: 25, height: 25)
         selectionBadge193.frame = CGRect(x: max(4, bounds.width - 32), y: max(4, image.frame.maxY - 32), width: 24, height: 24)
         protectedBadge193.frame = CGRect(x: max(4, bounds.width - 24), y: 8, width: 16, height: 18)
+        syncBadge.frame = CGRect(x: max(3, bounds.width - 25), y: 4, width: 21, height: 21)
     }
     override func prepareForReuse() {
-        super.prepareForReuse(); selection193(active: false, selected: false); represented = ""; protectedBadge193.isHidden = true; image.image = nil; videoLayer.player = nil; videoLayer.opacity = 0; facts.text = ""; rankText = nil; transform = .identity; layer.transform = CATransform3DIdentity; layer.zPosition = 0
+        super.prepareForReuse(); selection193(active: false, selected: false); represented = ""; protectedBadge193.isHidden = true; syncBadge.isHidden = true; image.image = nil; videoLayer.player = nil; videoLayer.opacity = 0; facts.text = ""; rankText = nil; transform = .identity; layer.transform = CATransform3DIdentity; layer.zPosition = 0
     }
 }

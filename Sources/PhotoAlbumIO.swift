@@ -97,6 +97,45 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
 
     func previewLocalIdentifier(_ id: String) -> String? { byID[id]?.asset.localIdentifier }
 
+    private final class ThumbnailReply {
+        private let lock = NSLock()
+        private var result: CheckedContinuation<Data?, Never>?
+
+        init(_ result: CheckedContinuation<Data?, Never>) { self.result = result }
+
+        @discardableResult
+        func finish(_ value: Data?) -> Bool {
+            lock.lock()
+            let current = result
+            result = nil
+            lock.unlock()
+            current?.resume(returning: value)
+            return current != nil
+        }
+    }
+
+    func previewThumbnail(_ id: String) async -> Data? {
+        guard let asset = byID[id]?.asset,
+              (try? storage.validateResourceLease193(lease)) != nil else { return nil }
+        let jpeg: Data? = await withCheckedContinuation { result in
+            let options = PHImageRequestOptions()
+            options.deliveryMode = .fastFormat
+            options.resizeMode = .exact
+            options.isNetworkAccessAllowed = false
+            let reply = ThumbnailReply(result)
+            let manager = PHImageManager.default()
+            let request = manager.requestImage(for: asset, targetSize: CGSize(width: 128, height: 128),
+                                               contentMode: .aspectFill, options: options) { image, _ in
+                reply.finish(image?.jpegData(compressionQuality: 0.44))
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(450)) {
+                if reply.finish(nil) { manager.cancelImageRequest(request) }
+            }
+        }
+        guard (try? storage.validateResourceLease193(lease)) != nil else { return nil }
+        return jpeg
+    }
+
     func applyDeletionFilter(_ markers: Set<String>) {
         guard markers != blocked else { return }
         blocked = markers
@@ -124,7 +163,8 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
             let currentManifest: MobileAlbumManifest?
             if row.manifest.layout == .motion {
                 currentManifest = try XiaomiOriginalArchive(storage: storage, lease: lease).original(for: current)
-            } else if let currentProof = try? await library.read(current, lease: lease, allowICloud: allowICloud) {
+            } else if let currentProof = try? await library.read(current, lease: lease, allowICloud: allowICloud,
+                                                                   cameraOriginalForAndroid: true) {
                 currentManifest = try MobileAlbumManifest(id: row.manifest.id, item: currentProof)
             } else {
                 currentManifest = nil
@@ -142,6 +182,23 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
             return .init(manifest: row.manifest, category: .review, localIdentifier: row.asset.localIdentifier, reason: reason)
         }
     }
+
+    func addHistory(to totals: inout MobileAlbumTransfer.PreviewTotals,
+                    matching remote: MobileAlbumTransfer.PreviewTotals) {
+        let peerOriginals = Set(remote.details.map { $0.manifest.transferKey })
+        for item in historyReviewItems {
+            guard peerOriginals.contains(item.manifest.transferKey),
+                  !blocked.contains(item.manifest.deletionFingerprint) else {
+                totals.details.append(item)
+                continue
+            }
+            totals.deferred -= 1
+            totals.duplicates += 1
+            totals.details.append(.init(manifest: item.manifest, category: .matched,
+                                       localIdentifier: item.localIdentifier, reason: "对方当前原件与已验证的历史记录一致。"))
+        }
+    }
+
     var reclaimedCount: Int { rows.lazy.filter(\.reclaimed).count }
     var historyReviewCount: Int { rows.count - eligible.count - reclaimedCount }
     var originalBytes: Int64? { outgoing.reduce(0) { $0 + $1.manifest.byteCount } }
@@ -199,13 +256,25 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
                             return (offset, Row(asset: asset, manifest: archived, original: nil, reclaimed: reclaimed))
                         }
                     }
-                    let original = try await library.read(asset, lease: lease, allowICloud: allowICloud)
-                    let linked = original.live ? try archive.hasNativeLink(for: asset) : false
+                    let original = try await library.read(asset, lease: lease, allowICloud: allowICloud,
+                                                          cameraOriginalForAndroid: true)
+                    let linked = original.live ? try archive.linkedOriginal(for: asset) : nil
+                    if let linked,
+                       historyIndex.verifiedByIdentifier[asset.localIdentifier]?.contains(original.byteIdentity) == true {
+                        // Photos can change an asset revision after a metadata edit. A complete
+                        // verified native pair identifies it even when the revision no longer does.
+                        let manifest = try MobileAlbumManifest(id: id, layout: linked.layout, captureMillis: linked.captureMillis,
+                            location: linked.location, favorite: linked.favorite, resources: linked.resources,
+                            embeddedMotion: linked.embeddedMotion)
+                        let released = try archive.released(manifest.resources[0])
+                        return (offset, Row(asset: asset, manifest: manifest, original: original,
+                                            reclaimed: released, needsHistoryReview: !released))
+                    }
                     let history = historyIndex.identifiers.contains(asset.localIdentifier)
                         || (original.live && historyIndex.byteIdentities.contains(original.byteIdentity))
                         || previous[asset.localIdentifier]?.needsHistoryReview == true
                     return (offset, Row(asset: asset, manifest: try MobileAlbumManifest(id: id, item: original),
-                                        original: original, needsHistoryReview: linked || history))
+                                        original: original, needsHistoryReview: linked != nil || history))
                 } catch {
                     try Task.checkCancellation()
                     try storage.validateResourceLease193(lease)
@@ -277,7 +346,8 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
                 try archive.extract(asset.resources[0], to: files[0])
             } else {
                 let handles = files
-                let read = try await library.read(row.asset, lease: lease, allowICloud: allowICloud) { index, data in
+                let read = try await library.read(row.asset, lease: lease, allowICloud: allowICloud,
+                                                  cameraOriginalForAndroid: true) { index, data in
                     guard handles.indices.contains(index) else { throw MediaError193.changed }
                     try handles[index].write(contentsOf: data)
                 }

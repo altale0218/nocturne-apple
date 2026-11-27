@@ -11,7 +11,6 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private(set) var collection: UICollectionView!
     private let titleLabel = UILabel()
     private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
-    private let titleFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
     private let gridViewport = UIView()
     private let headerChrome = GalleryHeaderChrome()
     private let returnViewport = UIView()
@@ -133,9 +132,6 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         foreground.addSubview(scrollDate)
         statusFrost.isUserInteractionEnabled = false
         foreground.addSubview(statusFrost)
-        titleFrost.isUserInteractionEnabled = false
-        titleFrost.isHidden = true
-        foreground.addSubview(titleFrost)
         titleLabel.font = .systemFont(ofSize: 34, weight: .bold)
         titleLabel.adjustsFontSizeToFitWidth = true
         titleLabel.minimumScaleFactor = 0.65
@@ -186,14 +182,6 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         statusFrost.frame = CGRect(x: 0, y: 0, width: view.bounds.width,
                                    height: safe.top + (isPad ? 9 : 85))
         applyBlurMask(to: statusFrost, holdUntil: isPad ? 0 : max(0, safe.top - 12))
-        titleFrost.isHidden = !isPad
-        if isPad {
-            let width = min(titleLabel.bounds.width, titleLabel.intrinsicContentSize.width)
-            let textArea = CGRect(x: titleLabel.frame.minX, y: titleLabel.frame.minY,
-                                  width: width, height: titleLabel.frame.height)
-            titleFrost.frame = textArea.insetBy(dx: -24, dy: -12)
-            applyTitleBlurMask(to: titleFrost)
-        }
         CATransaction.commit()
 
         let previousTop = collection.contentInset.top, atTop = collection.contentOffset.y <= -collection.contentInset.top + 1
@@ -385,9 +373,11 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         if p.showViews { facts.append("\(record?.views ?? 0)×") }
         cell.facts.text = facts.joined(separator: " · "); cell.facts.isHidden = facts.isEmpty
         cell.protectedBadge193.isHidden = !storage.envelope.privateMode || asset.encrypted == nil
+        cell.syncBadge.isHidden = storage.envelope.privateMode || (storage.state.sharedAlbumFingerprints?[id]?.isEmpty ?? true)
         cell.videoIcon.isHidden = asset.mediaType != .video
         bind(cell, player: previews[id], id: id)
         cell.accessibilityLabel = cell.name.text; cell.accessibilityTraits = .button
+        cell.accessibilityValue = cell.syncBadge.isHidden ? nil : "已同步"
         return cell
     }
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {

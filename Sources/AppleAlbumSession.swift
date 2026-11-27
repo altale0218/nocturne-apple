@@ -1,6 +1,7 @@
 import UIKit
 import Photos
 import Network
+import ImageIO
 import Darwin
 
 struct AppleAlbumTransferMetrics {
@@ -367,6 +368,9 @@ private struct AppleAlbumSession {
                     progress(TransferStatus(message: "核对接收项目 · 已查 \(done) · 正在核对 \(active) · 待查 \(max(0, total - done - active))", itemProgress: Self.itemProgress(done, total), preparation: 2))
                 }
             }
+            if archiveAudit == nil, let source = catalog.source {
+                source.addHistory(to: &outbound, matching: inbound)
+            }
             await channel.endAlbumIndexProgress()
             stage = "双向线路测速"
             progress(TransferStatus(message: "正在用测试包测量双向传输速度…", preparation: 3))
@@ -534,6 +538,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     private var resolvingDevices: [String: NetService] = [:]
     private var nearbyAddresses: [String: String] = [:]
     private var visibleForDiscovery = false
+    private let localNetwork = NWPathMonitor(prohibitedInterfaceTypes: [.cellular])
+    private var localNetworkAvailable: Bool?
+    private let localNetworkWarning = UILabel()
     private let storage: SecureStorage
     private let pairing = UIButton(type: .system), start = UIButton(type: .system)
     private let verifyArchives = UIButton(type: .system)
@@ -634,7 +641,24 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         preparation.font = .preferredFont(forTextStyle: .subheadline)
         preparation.adjustsFontForContentSizeCategory = true
         preparation.isHidden = true
-        Self.styleCard(statusCard, views: [progressTitle, preparation, status, syncProgress, metricsStack])
+        localNetworkWarning.numberOfLines = 0
+        localNetworkWarning.font = .preferredFont(forTextStyle: .footnote)
+        localNetworkWarning.adjustsFontForContentSizeCategory = true
+        localNetworkWarning.text = "未连接 Wi-Fi 或有线局域网。请连接与另一台设备相同的 Wi-Fi 或热点。"
+        localNetworkWarning.isHidden = true
+        localNetwork.pathUpdateHandler = { [weak self] path in
+            let available = path.status == .satisfied &&
+                (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet))
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.localNetworkAvailable != available else { return }
+                self.localNetworkAvailable = available
+                self.localNetworkWarning.isHidden = available
+                if available { self.startDiscovery() }
+                else { self.stopDiscovery() }
+            }
+        }
+        localNetwork.start(queue: DispatchQueue(label: "Nocturne.AlbumNetwork"))
+        Self.styleCard(statusCard, views: [progressTitle, localNetworkWarning, preparation, status, syncProgress, metricsStack])
         for bar in [syncProgress, outgoingProgress, incomingProgress] {
             bar.heightAnchor.constraint(equalToConstant: 6).isActive = true
             bar.layer.cornerRadius = 3
@@ -924,7 +948,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
 
     @objc private func startDiscovery() {
         guard visibleForDiscovery, UIApplication.shared.applicationState == .active,
-              deviceBrowser == nil, storage.isUnlocked193, !storage.envelope.privateMode else { return }
+              deviceBrowser == nil, localNetworkAvailable != false, storage.isUnlocked193, !storage.envelope.privateMode else { return }
         let browser = NetServiceBrowser()
         browser.delegate = self
         deviceBrowser = browser
@@ -1042,12 +1066,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         let isPairing = pages.selectedSegmentIndex == 1
         let trustedAddresses = Set(trustedDevices.map { $0.address })
         let devices = isPairing
-            ? nearbyAddresses.map { (name: $0.key, address: $0.value) }.filter { !trustedAddresses.contains($0.address) }
-            : trustedDevices.map { (name: $0.name, address: $0.address) }
+            ? nearbyAddresses.map { (name: $0.key, address: $0.value, id: nil as String?) }.filter { !trustedAddresses.contains($0.address) }
+            : trustedDevices.map { (name: $0.name, address: $0.address, id: Optional($0.id)) }
         if devices.isEmpty {
             nearbyDevices.addArrangedSubview(Self.label(isPairing ? "未发现待配对的新设备。" : "还没有已配对的设备。请先打开「配对设备」。", style: .footnote))
         }
-        for (name, ip) in devices.sorted(by: { ($0.name, $0.address) < ($1.name, $1.address) }) {
+        for (name, ip, peerID) in devices.sorted(by: { ($0.name, $0.address) < ($1.name, $1.address) }) {
             let label = Self.displayName(name)
             let button = UIButton(type: .system)
             button.configuration = Self.action(title: isPairing ? "配对" : "连接", symbol: isPairing ? "link" : "wifi")
@@ -1056,13 +1080,16 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 guard let self = self, self.job == nil else { return }
                 self.address.text = ip
                 self.addressChanged()
-                if isPairing { self.pair() } else { self.verifyConnection() }
+                if isPairing { self.pair() } else { self.verifyConnection(expectedPeerID: peerID) }
             }, for: .touchUpInside)
             nearbyDevices.addArrangedSubview(Self.card(label, fields: [Self.label(ip, style: .footnote), button]))
         }
     }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        localNetwork.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
 
     @objc private func close() {
         cancelActive()
@@ -1165,9 +1192,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         switchDevicePage()
     }
 
-    @objc private func verifyConnection() {
+    @objc private func verifyConnection() { verifyConnection(expectedPeerID: nil) }
+
+    private func verifyConnection(expectedPeerID: String?) {
+        guard localNetworkAvailable != false else { return }
         view.endEditing(true)
-        let ip = enteredAddress
+        let entered = enteredAddress
         verifiedAddress = nil
         canReceiveOrdinaryLibrary = false
         switchDevicePage()
@@ -1175,7 +1205,16 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             let session = AppleAlbumSession(storage: self.storage, lease: try self.storage.resourceLease193())
             var settings = try session.settings()
             self.status.text = "正在核对 Android 身份…"
-            let remote = try await AppleSyncTransport.probe(address: ip)
+            let endpoint: (String, AppleSyncTransport.Identity)
+            if let expectedPeerID {
+                guard let stored = settings.trustedPeers.first(where: { $0.id == expectedPeerID }) else {
+                    throw AppleSyncTransport.Failure.rejected("pair-required")
+                }
+                endpoint = try await self.refreshEndpoint(for: stored)
+            } else {
+                endpoint = (entered, try await AppleSyncTransport.probe(address: entered))
+            }
+            let (ip, remote) = endpoint
             guard let stored = settings.trustedPeers.first(where: { $0.id == remote.id }) else {
                 throw AppleSyncTransport.Failure.rejected("pair-required")
             }
@@ -1189,6 +1228,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             self.selectedName = Self.displayName(remote.name)
             self.verifiedPeerID = remote.id
             self.loadTrustedDevices()
+            self.address.text = ip
             self.verifiedAddress = ip
             self.canReceiveOrdinaryLibrary = remote.supportsOrdinaryLibrary
             self.status.text = remote.supportsOrdinaryLibrary
@@ -1198,7 +1238,39 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
     }
 
+    private func refreshEndpoint(for peer: AppleAlbumSession.StoredPeer) async throws -> (String, AppleSyncTransport.Identity) {
+        startDiscovery()
+        var tried = Set<String>()
+        let deadline = DispatchTime.now() + 6
+        repeat {
+            try Task.checkCancellation()
+            let candidates = Set(nearbyAddresses.values).union([peer.address]).subtracting(tried)
+            tried.formUnion(candidates)
+            let pin = peer.pin, id = peer.id
+            let match = await withTaskGroup(of: (String, AppleSyncTransport.Identity)?.self) { group in
+                for ip in candidates {
+                    group.addTask {
+                        guard let identity = try? await AppleSyncTransport.probe(address: ip, pin: pin, timeout: 2),
+                              identity.id == id else { return nil }
+                        return (ip, identity)
+                    }
+                }
+                for await candidate in group {
+                    if let candidate {
+                        group.cancelAll()
+                        return candidate
+                    }
+                }
+                return nil
+            }
+            if let match { return match }
+            try await Task.sleep(nanoseconds: 300_000_000)
+        } while DispatchTime.now() < deadline
+        throw AppleSyncTransport.Failure.timeout
+    }
+
     @objc private func pair() {
+        guard localNetworkAvailable != false else { return }
         view.endEditing(true)
         let ip = address.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         enteredWrongCode = false
@@ -1305,8 +1377,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 let card = UIStackView()
                 let totals = index == 0 ? report.outgoing : report.incoming
                 let source = index == 0 ? report.source : nil
-                let all = totals.details + (source?.historyReviewItems ?? [])
-                let groups = Dictionary(grouping: all, by: \.category)
+                let groups = Dictionary(grouping: totals.details, by: \.category)
                 let buttons = MobileAlbumTransfer.PreviewCategory.allCases.filter { $0 != .delete }.map { category -> UIButton in
                     let items = groups[category] ?? []
                     let total: Int
@@ -1326,7 +1397,8 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                     button.isEnabled = total > 0
                     button.addAction(UIAction { [weak navigation] _ in
                         navigation?.pushViewController(AppleSyncPreviewItemsController(
-                            category: category, items: items, unavailable: max(0, total - items.count), source: source
+                            category: category, items: items, unavailable: max(0, total - items.count),
+                            source: source, thumbnails: totals.thumbnails
                         ), animated: true)
                     }, for: .touchUpInside)
                     return button
@@ -1434,6 +1506,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     @objc private func run() {
         view.endEditing(true)
         let ip = address.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard localNetworkAvailable != false else { return }
         let resume = resumeDeviceAddress == ip && verifiedPeerID != nil
         guard resume || (verifiedAddress == ip && canReceiveOrdinaryLibrary) else {
             status.text = "请先连接支持整库同步的设备。"
@@ -1441,16 +1514,24 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
         task(keepsScreenAwake: true) {
             let session = AppleAlbumSession(storage: self.storage, lease: try self.storage.resourceLease193())
-            let settings = try session.settings()
+            var settings = try session.settings()
             guard let paired = settings.trustedPeers.first(where: { $0.id == self.verifiedPeerID }) else { throw AppleSyncTransport.Failure.authentication }
-            let peer = try paired.connect(address: ip)
+            let endpoint: String
+            if resume {
+                self.status.text = "正在查找已配对设备的当前地址…"
+                endpoint = (try await self.refreshEndpoint(for: paired)).0
+            } else {
+                endpoint = ip
+            }
+            let peer = try paired.connect(address: endpoint)
             let authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard authorization == .authorized else {
                 self.status.text = "整库同步需要完整照片权限。请在 iOS 设置中允许 Nocturne 访问全部照片。"
                 return
             }
             try Task.checkCancellation()
-            self.resumeDeviceAddress = ip
+            self.address.text = endpoint
+            self.resumeDeviceAddress = endpoint
             let statusEpoch = self.statusEpoch
             if #available(iOS 16.2, *) {
                 let activity = NocturneTaskActivity(.sync)
@@ -1468,7 +1549,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                         self.showTransfer(update)
                     }
                 }
+            settings.remember(AppleAlbumSession.StoredPeer(peer, trusted: true))
+            try session.save(settings)
             self.resumeDeviceAddress = nil
+            self.verifiedAddress = endpoint
+            self.canReceiveOrdinaryLibrary = true
+            self.loadTrustedDevices()
         }
     }
 
@@ -1603,14 +1689,64 @@ private final class AppleSyncPreviewItemsController: UITableViewController {
     private let items: [Item]
     private let unavailable: Int
     private let source: PhotoAlbumSource?
+    private let thumbnails: [String: Data]
+    private let images = PHCachingImageManager()
     private var reviewed = Set<Int>()
+    private var dragStart: Int?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.register(AppleAlbumAssetCell.self, forCellReuseIdentifier: "sync-item")
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 68
+        guard category == .review else { return }
+        tableView.allowsMultipleSelectionDuringEditing = true
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: "选择", primaryAction: UIAction { [weak self] _ in self?.toggleSelection() })
+        tableView.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(selectByDrag(_:))))
+    }
+
+    private func toggleSelection() {
+        if tableView.isEditing {
+            reviewed.formUnion((tableView.indexPathsForSelectedRows ?? []).map(\.row))
+            tableView.setEditing(false, animated: true)
+            tableView.reloadData()
+        } else {
+            tableView.setEditing(true, animated: true)
+        }
+        navigationItem.rightBarButtonItem?.title = tableView.isEditing ? "标为已查看" : "选择"
+    }
+
+    @objc private func selectByDrag(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed {
+            dragStart = nil
+            return
+        }
+        let location = gesture.location(in: tableView)
+        guard let index = tableView.indexPathForRow(at: location) else { return }
+        if gesture.state == .began {
+            if !tableView.isEditing { toggleSelection() }
+            dragStart = index.row
+        }
+        guard let dragStart, gesture.state == .began || gesture.state == .changed else { return }
+        let lower = min(dragStart, index.row)
+        let upper = max(dragStart, index.row)
+        for row in lower...upper {
+            tableView.selectRow(at: IndexPath(row: row, section: 0), animated: false, scrollPosition: .none)
+        }
+        if location.y > tableView.bounds.maxY - 36 {
+            let limit = max(0, tableView.contentSize.height - tableView.bounds.height + tableView.adjustedContentInset.bottom)
+            tableView.setContentOffset(CGPoint(x: 0, y: min(limit, tableView.contentOffset.y + 24)), animated: false)
+        }
+    }
 
     init(category: MobileAlbumTransfer.PreviewCategory, items: [MobileAlbumTransfer.PreviewItem],
-         unavailable: Int, source: PhotoAlbumSource?) {
+         unavailable: Int, source: PhotoAlbumSource?, thumbnails: [String: Data] = [:]) {
         self.category = category
         self.items = items
         self.unavailable = unavailable
         self.source = source
+        self.thumbnails = thumbnails
         super.init(style: .insetGrouped)
         title = category.title
     }
@@ -1629,23 +1765,37 @@ private final class AppleSyncPreviewItemsController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let item = items[indexPath.row]
-        let cell = tableView.dequeueReusableCell(withIdentifier: "sync-item") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "sync-item")
-        cell.textLabel?.text = item.manifest.resources.first?.filename ?? "相册项目"
+        let cell = tableView.dequeueReusableCell(withIdentifier: "sync-item", for: indexPath) as! AppleAlbumAssetCell
+        let localID = item.localIdentifier ?? source?.previewLocalIdentifier(item.manifest.id)
+        let asset = localID.flatMap { PHAsset.fetchAssets(withLocalIdentifiers: [$0], options: nil).firstObject }
+        if let asset { cell.show(asset, manager: images) }
+        var config = (cell.contentConfiguration as? UIListContentConfiguration) ?? cell.defaultContentConfiguration()
+        let isVideo = item.manifest.layout == .video
+        config.text = isVideo ? "视频" : item.manifest.layout == .image ? "照片" : "实况照片"
+        if asset == nil {
+            config.image = thumbnails[item.manifest.id].flatMap(Self.decodeThumbnail) ?? UIImage(systemName: isVideo ? "video" : "photo")
+        }
+        config.imageProperties.maximumSize = CGSize(width: 60, height: 60)
+        config.imageProperties.reservedLayoutSize = CGSize(width: 60, height: 60)
+        config.imageProperties.cornerRadius = 8
         let date = item.manifest.captureMillis.map {
             Date(timeIntervalSince1970: Double($0) / 1_000).formatted(date: .numeric, time: .shortened)
         } ?? "日期未知"
         let size = ByteCountFormatter.string(fromByteCount: item.manifest.byteCount, countStyle: .file)
-        cell.detailTextLabel?.text = [date, size, item.reason].compactMap { $0 }.joined(separator: " · ")
-        cell.detailTextLabel?.numberOfLines = 0
+        config.secondaryText = [date, size, item.reason].compactMap { $0 }.joined(separator: " · ")
+        config.secondaryTextProperties.numberOfLines = 0
+        cell.contentConfiguration = config
         cell.accessoryType = reviewed.contains(indexPath.row) ? .checkmark : .disclosureIndicator
         return cell
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard !tableView.isEditing else { return }
         tableView.deselectRow(at: indexPath, animated: true)
         let item = items[indexPath.row]
         let localID = item.localIdentifier ?? source?.previewLocalIdentifier(item.manifest.id)
-        let detail = AppleSyncPreviewImageController(identifier: localID, reason: item.reason)
+        let detail = AppleSyncPreviewImageController(identifier: localID, reason: item.reason,
+            thumbnail: thumbnails[item.manifest.id].flatMap(Self.decodeThumbnail))
         detail.title = item.manifest.resources.first?.filename ?? "相册项目"
         if category == .review {
             detail.navigationItem.rightBarButtonItem = UIBarButtonItem(
@@ -1658,6 +1808,16 @@ private final class AppleSyncPreviewItemsController: UITableViewController {
         }
         navigationController?.pushViewController(detail, animated: true)
     }
+
+    private static func decodeThumbnail(_ data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              (1...256).contains(width), (1...256).contains(height),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        return UIImage(cgImage: image)
+    }
 }
 
 private final class AppleSyncPreviewImageController: UIViewController {
@@ -1667,10 +1827,11 @@ private final class AppleSyncPreviewImageController: UIViewController {
     private let image = UIImageView()
     private let status = UILabel()
 
-    init(identifier: String?, reason: String?) {
+    init(identifier: String?, reason: String?, thumbnail: UIImage?) {
         self.identifier = identifier
         self.reason = reason
         super.init(nibName: nil, bundle: nil)
+        image.image = thumbnail
     }
 
     required init?(coder: NSCoder) { nil }
@@ -1699,7 +1860,8 @@ private final class AppleSyncPreviewImageController: UIViewController {
             stack.bottomAnchor.constraint(equalTo: area.bottomAnchor, constant: -12)
         ])
         guard let identifier, let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject else {
-            status.text = [reason, "该项目在本机没有可用的相册预览。"].compactMap { $0 }.joined(separator: "\n")
+            let note = image.image == nil ? "这个项目没有可用的缩略图。" : "对方设备的低分辨率预览"
+            status.text = [reason, note].compactMap { $0 }.joined(separator: "\n")
             return
         }
         status.text = "正在读取本机预览…"

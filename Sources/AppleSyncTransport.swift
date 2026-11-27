@@ -49,9 +49,9 @@ enum AppleSyncTransport {
         catch { connection.cancel(); throw error }
     }
 
-    static func probe(address: String, pin: String? = nil,
+    static func probe(address: String, pin: String? = nil, timeout: Int = 8,
                       onSecureConnection: () -> Void = {}) async throws -> Identity {
-        let socket = try await connect(address: address, pin: pin)
+        let socket = try await connect(address: address, pin: pin, timeout: timeout)
         defer { socket.cancel() }
         onSecureConnection()
         try await socket.writeControl(["op": "probe173"])

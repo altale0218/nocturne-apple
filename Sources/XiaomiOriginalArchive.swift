@@ -59,7 +59,9 @@ final class XiaomiOriginalArchive {
         try storage.writeAlbumSyncRecord(JSONEncoder().encode(link), name: record("native", asset.localIdentifier), lease: lease)
     }
 
-    func hasNativeLink(for asset: PHAsset) throws -> Bool { try nativeLink(for: asset) != nil }
+    func linkedOriginal(for asset: PHAsset) throws -> MobileAlbumManifest? {
+        try nativeLink(for: asset)?.original
+    }
 
     private func nativeLink(for asset: PHAsset) throws -> NativeLink? {
         let key = record("native", asset.localIdentifier)

@@ -13,6 +13,7 @@ enum MobileAlbumTransfer {
         func nextPage() async throws -> MobileAlbumManifest.Page?
         func open(_ asset: MobileAlbumManifest, part: Int) async throws -> FileHandle
         func acknowledged(_ page: MobileAlbumManifest.Page, items: [String]) async throws
+        func previewThumbnail(_ id: String) async -> Data?
     }
 
     protocol Target {
@@ -26,6 +27,9 @@ enum MobileAlbumTransfer {
 
     typealias Channel = AppleSyncTransport.Channel
     private static let maximumCount = 100_000
+    private static let maximumPreviewThumbnails = 96
+    private static let maximumPreviewThumbnailBytes = 8192
+    private static let previewThumbnailsPerPage = 4
 
     static func send(_ source: Source, channel: Channel, batchReceipts: Bool = true, resourceReady: Bool = false,
                      approval: PreviewTotals? = nil, onInventory: ((Int64?) -> Void)? = nil,
@@ -248,6 +252,7 @@ enum MobileAlbumTransfer {
         private var approved: [String: String] = [:]
         private var originals = Set<String>()
         var details: [PreviewItem] = []
+        var thumbnails: [String: Data] = [:]
 
         mutating func record(_ choice: PreviewSelection, page: MobileAlbumManifest.Page,
                              items: [String: MobileAlbumManifest]) throws {
@@ -306,8 +311,11 @@ enum MobileAlbumTransfer {
         let count = source.count
         guard (0...maximumCount).contains(count), (0...(maximumCount - count)).contains(source.unavailable)
               else { throw MediaError193.tooLarge }
-        try await channel.sendObject(1, ["op": "album-preview-open1", "count": count, "unavailable": source.unavailable])
-        _ = try await expect(channel, kind: 2, operation: "album-preview-ready1")
+        try await channel.sendObject(1, ["op": "album-preview-open1", "count": count, "unavailable": source.unavailable,
+                                         "thumbnails1": true])
+        let ready = try await expect(channel, kind: 2, operation: "album-preview-ready1")
+        let sharesThumbnails = enabled(ready["thumbnails1"])
+        var thumbnailBudget = maximumPreviewThumbnails
         var totals = PreviewTotals(), seen = Set<String>(), pages = Set<String>()
         totals.deferred = source.unavailable
         while let page = try await source.nextPage() {
@@ -326,6 +334,23 @@ enum MobileAlbumTransfer {
             try totals.record(.init(pending: pending, duplicates: duplicate, deferred: deferred,
                                     duplicateIDs: matchedIDs as? [String], deferredIDs: deferredIDs as? [String]),
                               page: page, items: items)
+            if sharesThumbnails {
+                let ids = try requested(response["thumbnailIDs"] ?? [String](), items: items)
+                guard ids.count <= min(thumbnailBudget, previewThumbnailsPerPage) else { throw MediaError193.malformed }
+                thumbnailBudget -= ids.count
+                if !ids.isEmpty {
+                    let images = try await withWaiting(channel) {
+                        var result: [String: String] = [:]
+                        for id in ids {
+                            if let bytes = await source.previewThumbnail(id), bytes.count <= maximumPreviewThumbnailBytes {
+                                result[id] = bytes.base64EncodedString()
+                            }
+                        }
+                        return result
+                    }
+                    try await channel.sendObject(1, packetFor("album-preview-thumbnails1", page: page.id, fields: ["images": images]))
+                }
+            }
             progress(seen.count, 0, count)
         }
         guard seen.count == count else { throw MediaError193.changed }
@@ -337,18 +362,21 @@ enum MobileAlbumTransfer {
     static func previewReceive(_ target: PhotoAlbumTarget, channel: Channel, progress: (Int, Int, Int) -> Void = { _, _, _ in }) async throws -> PreviewTotals {
         try await previewReceive(channel: channel, start: { count, unavailable in
             try await target.start(count: count, unavailable: unavailable)
-        }, choose: target.preview, progress: progress)
+        }, choose: target.preview, allowThumbnails: true, progress: progress)
     }
 
     static func previewReceive(channel: Channel, start: (Int, Int) async throws -> Void,
                                choose: (MobileAlbumManifest.Page) throws -> PreviewSelection,
+                               allowThumbnails: Bool = false,
                                progress: (Int, Int, Int) -> Void) async throws -> PreviewTotals {
         let open = try await expect(channel, kind: 1, operation: "album-preview-open1")
         guard let count = open["count"] as? Int, (0...maximumCount).contains(count),
               let unavailable = open["unavailable"] as? Int, (0...(maximumCount - count)).contains(unavailable)
               else { throw MediaError193.malformed }
+        let sharesThumbnails = allowThumbnails && enabled(open["thumbnails1"])
+        var thumbnailBudget = maximumPreviewThumbnails
         try await withWaiting(channel) { try await start(count, unavailable) }
-        try await channel.sendObject(2, ["op": "album-preview-ready1"])
+        try await channel.sendObject(2, ["op": "album-preview-ready1", "thumbnails1": sharesThumbnails])
         var totals = PreviewTotals(), seen = Set<String>(), pages = Set<String>()
         totals.deferred = unavailable
         while true {
@@ -371,7 +399,24 @@ enum MobileAlbumTransfer {
             var result: [String: Any] = ["assets": choice.pending, "duplicates": choice.duplicates, "deferred": choice.deferred]
             if let ids = choice.duplicateIDs { result["duplicateIDs"] = ids }
             if let ids = choice.deferredIDs { result["deferredIDs"] = ids }
+            let candidates = choice.pending + (choice.deferredIDs ?? [])
+            let previewIDs = sharesThumbnails ? Array(candidates.lazy
+                .filter { choice.localIdentifiers[$0] == nil }
+                .prefix(min(thumbnailBudget, previewThumbnailsPerPage))) : []
+            if !previewIDs.isEmpty { result["thumbnailIDs"] = previewIDs }
             try await channel.sendObject(2, packetFor("album-preview-result1", page: page.id, fields: result))
+            if !previewIDs.isEmpty {
+                thumbnailBudget -= previewIDs.count
+                let reply = try await expect(channel, kind: 1, operation: "album-preview-thumbnails1", page: page.id)
+                guard let images = reply["images"] as? [String: String], Set(images.keys).isSubset(of: Set(previewIDs))
+                      else { throw MediaError193.malformed }
+                for (id, encoded) in images {
+                    guard encoded.utf8.count <= ((maximumPreviewThumbnailBytes + 2) / 3) * 4,
+                          let bytes = Data(base64Encoded: encoded), bytes.count <= maximumPreviewThumbnailBytes
+                          else { throw MediaError193.malformed }
+                    totals.thumbnails[id] = bytes
+                }
+            }
         }
     }
 
@@ -553,4 +598,5 @@ enum MobileAlbumTransfer {
 
 extension MobileAlbumTransfer.Source {
     var originalBytes: Int64? { nil }
+    func previewThumbnail(_ id: String) async -> Data? { nil }
 }
