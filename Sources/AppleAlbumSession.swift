@@ -1080,7 +1080,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 guard let self = self, self.job == nil else { return }
                 self.address.text = ip
                 self.addressChanged()
-                if isPairing { self.pair() } else { self.verifyConnection(expectedPeerID: peerID) }
+                if isPairing { self.pair() } else { self.verifyStoredConnection(expectedPeerID: peerID) }
             }, for: .touchUpInside)
             nearbyDevices.addArrangedSubview(Self.card(label, fields: [Self.label(ip, style: .footnote), button]))
         }
@@ -1192,9 +1192,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         switchDevicePage()
     }
 
-    @objc private func verifyConnection() { verifyConnection(expectedPeerID: nil) }
+    @objc private func verifyConnection() { verifyStoredConnection(expectedPeerID: nil) }
 
-    private func verifyConnection(expectedPeerID: String?) {
+    private func verifyStoredConnection(expectedPeerID: String?) {
         guard localNetworkAvailable != false else { return }
         view.endEditing(true)
         let entered = enteredAddress
@@ -1247,7 +1247,8 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             let candidates = Set(nearbyAddresses.values).union([peer.address]).subtracting(tried)
             tried.formUnion(candidates)
             let pin = peer.pin, id = peer.id
-            let match = await withTaskGroup(of: (String, AppleSyncTransport.Identity)?.self) { group in
+            let match = await withTaskGroup(of: (String, AppleSyncTransport.Identity)?.self,
+                                            returning: (String, AppleSyncTransport.Identity)?.self) { group in
                 for ip in candidates {
                     group.addTask {
                         guard let identity = try? await AppleSyncTransport.probe(address: ip, pin: pin, timeout: 2),
@@ -1827,7 +1828,7 @@ private final class AppleSyncPreviewImageController: UIViewController {
     private let image = UIImageView()
     private let status = UILabel()
 
-    init(identifier: String?, reason: String?, thumbnail: UIImage?) {
+    init(identifier: String?, reason: String?, thumbnail: UIImage? = nil) {
         self.identifier = identifier
         self.reason = reason
         super.init(nibName: nil, bundle: nil)

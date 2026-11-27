@@ -223,7 +223,14 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let velocity = pan.velocity(in: view)
         return !selecting193 && abs(velocity.x) > abs(velocity.y) && (sidebar193 == nil ? velocity.x > 0 : velocity.x < 0)
     }
-    override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); galleryVisible = true; applyTheme(); startMotion(); updatePreviews() }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        galleryVisible = true
+        applyTheme()
+        startMotion()
+        updatePreviews()
+        for case let cell as MediaCell in collection.visibleCells { applySyncBadge(to: cell, id: cell.represented) }
+    }
     #if !NOCTURNE_LEGACY
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -373,13 +380,19 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         if p.showViews { facts.append("\(record?.views ?? 0)×") }
         cell.facts.text = facts.joined(separator: " · "); cell.facts.isHidden = facts.isEmpty
         cell.protectedBadge193.isHidden = !storage.envelope.privateMode || asset.encrypted == nil
-        cell.syncBadge.isHidden = storage.envelope.privateMode || (storage.state.sharedAlbumFingerprints?[id]?.isEmpty ?? true)
+        applySyncBadge(to: cell, id: id)
         cell.videoIcon.isHidden = asset.mediaType != .video
         bind(cell, player: previews[id], id: id)
         cell.accessibilityLabel = cell.name.text; cell.accessibilityTraits = .button
-        cell.accessibilityValue = cell.syncBadge.isHidden ? nil : "已同步"
         return cell
     }
+
+    private func applySyncBadge(to cell: MediaCell, id: String) {
+        let synced = !storage.envelope.privateMode && storage.state.sharedAlbumFingerprints?[id]?.isEmpty == false
+        cell.syncBadge.isHidden = !synced
+        cell.accessibilityValue = synced ? "已同步" : nil
+    }
+
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard !pinchInProgress, !deleting193, shown.indices.contains(indexPath.item) else {
             collectionView.deselectItem(at: indexPath, animated: false)
