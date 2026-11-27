@@ -184,10 +184,11 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
     }
 
     func addHistory(to totals: inout MobileAlbumTransfer.PreviewTotals,
-                    matching remote: MobileAlbumTransfer.PreviewTotals) {
+                    matching remote: MobileAlbumTransfer.PreviewTotals) -> [String: Set<String>] {
         let peerOriginals = Set(remote.details.map { $0.manifest.transferKey })
+        var verified: [String: Set<String>] = [:]
         for item in historyReviewItems {
-            guard peerOriginals.contains(item.manifest.transferKey),
+            guard let identifier = item.localIdentifier, peerOriginals.contains(item.manifest.transferKey),
                   !blocked.contains(item.manifest.deletionFingerprint) else {
                 totals.details.append(item)
                 continue
@@ -195,8 +196,10 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
             totals.deferred -= 1
             totals.duplicates += 1
             totals.details.append(.init(manifest: item.manifest, category: .matched,
-                                       localIdentifier: item.localIdentifier, reason: "对方当前原件与已验证的历史记录一致。"))
+                                       localIdentifier: identifier, reason: "对方当前原件与已验证的历史记录一致。"))
+            verified[identifier, default: []].insert(item.manifest.deletionFingerprint)
         }
+        return verified
     }
 
     var reclaimedCount: Int { rows.lazy.filter(\.reclaimed).count }

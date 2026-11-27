@@ -368,8 +368,11 @@ private struct AppleAlbumSession {
                     progress(TransferStatus(message: "核对接收项目 · 已查 \(done) · 正在核对 \(active) · 待查 \(max(0, total - done - active))", itemProgress: Self.itemProgress(done, total), preparation: 2))
                 }
             }
+            let verifiedHistory: [String: Set<String>]
             if archiveAudit == nil, let source = catalog.source {
-                source.addHistory(to: &outbound, matching: inbound)
+                verifiedHistory = source.addHistory(to: &outbound, matching: inbound)
+            } else {
+                verifiedHistory = [:]
             }
             await channel.endAlbumIndexProgress()
             stage = "双向线路测速"
@@ -411,6 +414,7 @@ private struct AppleAlbumSession {
             guard confirmation["op"] as? String == "album-preview-confirm1" else { throw MediaError193.malformed }
             guard approved, confirmation["approved"] as? Bool == true else { throw AppleSyncTransport.Failure.declined }
             progress(TransferStatus(message: "双方已确认传输", approvedSend: outbound.bytes, approvedReceive: inbound.bytes))
+            try storage.recordSharedAlbumChanges(verifiedHistory, lease: lease)
             var details: [String] = []
             if exchangeDeletions, let source = catalog.source {
                 stage = "处理双方确认的相册删除"
@@ -445,11 +449,12 @@ private struct AppleAlbumSession {
                                             inventory: inventory, itemProgress: Self.itemProgress(done, total), direction: .sending))
                 }
 
-                details.append("Android 确认已存在或成功保存 \(source.confirmed.count) 项；待处理 \(source.count + source.unavailable - source.confirmed.count) 项。")
+                let confirmed = source.confirmed.count + verifiedHistory.count
+                details.append("Android 确认已存在或成功保存 \(confirmed) 项；待处理 \(source.count + source.unavailable - confirmed) 项。")
                 let unreadable = source.unavailable - source.reclaimedCount - source.historyReviewCount
-                if source.historyReviewCount > 0 { details.append("有 \(source.historyReviewCount) 项已导入的实况存在待核验的对应记录，已暂停回传。") }
+                let remainingHistory = source.historyReviewItems.count - verifiedHistory.count
+                if remainingHistory > 0 { details.append("有 \(remainingHistory) 项历史实况仍待核验，已暂停回传。") }
                 if unreadable > 0 { details.append("本机有 \(unreadable) 项原件暂不可读，未发送。") }
-                if source.reclaimedCount > 0 { details.append("有 \(source.reclaimedCount) 项实况仅保留 iOS 版本，未回传 Android 原件。") }
             }
             if let target = catalog.target {
                 stage = "接收：核对、下载或写入 iOS 相册"
