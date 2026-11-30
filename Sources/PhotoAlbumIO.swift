@@ -224,6 +224,9 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
         String(AppleSyncTransport.hash("album-original|\(namespace)|\(localIdentifier)").prefix(32))
     }
 
+    private static let preparationDiagnosticKey = "album-original-read-diagnostic"
+    static var preparationDiagnostic: String? { UserDefaults.standard.string(forKey: preparationDiagnosticKey) }
+
     static func prepare(storage: SecureStorage, selected: PhotoSyncLibrary.Selection, namespace: String,
                         allowICloud: Bool, lease: Int, reusing prior: PhotoAlbumSource? = nil, gentle: Bool = false,
                         progress: (Int, Int) -> Void) async throws -> PhotoAlbumSource {
@@ -309,6 +312,8 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
         }
         if !gentle, !failures.isEmpty {
             let summary = failures.sorted(by: { $0.key < $1.key }).map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
+            let diagnostic = "iOS " + Release.version + " | album.original-read | " + summary
+            UserDefaults.standard.set(diagnostic, forKey: preparationDiagnosticKey)
             os_log("Album originals unavailable: %{public}@", log: OSLog(subsystem: "com.nocturne.vault", category: "AlbumSync"),
                    type: .error, summary)
         }

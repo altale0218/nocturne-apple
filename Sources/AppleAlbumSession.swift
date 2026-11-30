@@ -991,6 +991,11 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         dialog.addAction(UIAlertAction(title: "打开系统设置", style: .default) { _ in
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         })
+        if let diagnostic = PhotoAlbumSource.preparationDiagnostic {
+            dialog.addAction(UIAlertAction(title: "复制最近一次原件读取诊断", style: .default) { _ in
+                UIPasteboard.general.setItems([["public.plain-text": diagnostic]], options: [.localOnly: true])
+            })
+        }
         dialog.addAction(UIAlertAction(title: "关闭", style: .cancel))
         present(dialog, animated: true)
     }

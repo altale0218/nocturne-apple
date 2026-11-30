@@ -217,8 +217,58 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         if id == "limit" { cell.detailTextLabel?.text = String(p.maximumPreviews) }
         if id == "back" { cell.detailTextLabel?.text = "\(Int(p.skipBackward)) s" }
         if id == "forward" { cell.detailTextLabel?.text = "\(Int(p.skipForward)) s" }
+        if #available(iOS 14, *), let menu = settingsMenu(id) {
+            let button = UIButton(type: .system)
+            button.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+            button.setImage(UIImage(systemName: "chevron.up.chevron.down"), for: .normal)
+            button.accessibilityLabel = label(id)
+            button.accessibilityValue = cell.detailTextLabel?.text
+            button.menu = menu
+            button.showsMenuAsPrimaryAction = true
+            cell.accessoryType = .none
+            cell.accessoryView = button
+            cell.selectionStyle = .none
+        }
         return cell
     }
+
+    @available(iOS 14, *)
+    private func settingsMenu(_ id: String) -> UIMenu? {
+        let names: [String]
+        let values: [String]
+        let selected: String
+        let apply: (inout LibraryState, String) -> Void
+        let preferences = storage.state.settings
+        switch id {
+        case "size":
+            names = GalleryRules122.gallerySizeTitles
+            values = GalleryRules122.gallerySizes.map { String($0) }
+            selected = String(preferences.sizePreset)
+            apply = { $0.settings.gallerySize122 = Int($1) }
+        case "language":
+            names = ["简体中文", "English", "繁體中文", "日本語"]
+            values = ["zh-Hans", "en", "zh-Hant", "ja"]
+            selected = Strings.language
+            apply = { state, value in state.settings.language = value; Strings.language = value }
+        case "appearance":
+            names = [Strings.text("跟随系统", "System", "システム", "跟隨系統"),
+                     Strings.text("浅色", "Light", "ライト", "淺色"),
+                     Strings.text("深色", "Dark", "ダーク", "深色")]
+            values = ["system", "light", "dark"]
+            selected = preferences.appearance.rawValue
+            apply = { state, value in
+                if let appearance = Appearance(rawValue: value) { state.settings.appearance = appearance }
+            }
+        default:
+            return nil
+        }
+        return UIMenu(title: label(id), children: zip(names, values).map { name, value in
+            UIAction(title: name, state: selected == value ? .on : .off) { [weak self] _ in
+                self?.applyChoice(value, apply: apply)
+            }
+        })
+    }
+
     @objc private func toggled(_ sender: UISwitch) {
         #if !NOCTURNE_LEGACY
         if #available(iOS 16.2, *) {
@@ -269,6 +319,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         selectedSetting = indexPath
         tableView.deselectRow(at: indexPath, animated: true)
         let id = sections[indexPath.section][indexPath.row]
+        if #available(iOS 14, *), (tableView.cellForRow(at: indexPath)?.accessoryView as? UIButton)?.menu != nil { return }
         switch id {
         case "privacy": showPrivacyChoices()
         case "password": showPasswordChange()
@@ -404,18 +455,21 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
             }
         }
     }
+    private func applyChoice(_ value: String, apply: (inout LibraryState, String) -> Void) {
+        self.storage.update { apply(&$0, value) }
+                try? self.storage.save()
+        self.title = Strings.settings
+        self.applyAppearance()
+        self.refreshTitles()
+        self.refreshSections()
+        self.tableView.reloadData()
+        self.applyGallerySettings()
+    }
     private func choices(_ id: String, names: [String], values: [String], apply: @escaping (inout LibraryState, String) -> Void) {
         let alert = UIAlertController(title: label(id), message: nil, preferredStyle: .alert)
         for (name, value) in zip(names, values) {
             alert.addAction(UIAlertAction(title: name, style: .default) { _ in
-                self.storage.update { apply(&$0, value) }
-                try? self.storage.save()
-                self.title = Strings.settings
-                self.applyAppearance()
-                self.refreshTitles()
-                self.refreshSections()
-                self.tableView.reloadData()
-                self.applyGallerySettings()
+                self.applyChoice(value, apply: apply)
             })
         }
         alert.addAction(UIAlertAction(title: Strings.cancel, style: .cancel))
