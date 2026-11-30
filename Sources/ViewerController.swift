@@ -75,6 +75,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     var addPrivate199: ((UIViewController, [MediaAsset193]) -> Void)?
     var openingFrame199: CGRect?
     var openingImage199: UIImage?
+    private weak var openingGhost: UIImageView?
     var returnImageHost: ((UIImageView) -> UIView?)?
     var returnFrame199: ((String, UIView) -> CGRect?)?
     init(assets: [MediaAsset193], selected: Int, repository: PhotoRepository, storage: SecureStorage, clock: SessionClock, initialPreviewReady: Bool = false) {
@@ -164,32 +165,36 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     }
     private func styleChromeButton(_ button: UIButton, symbol: String) {
         button.layer.cornerRadius = 24
-        button.backgroundColor = UIColor(white: 0.12, alpha: 0.52)
-        button.tintColor = .white
+        button.backgroundColor = Self.chromeSurface
+        button.tintColor = .label
         let iconStyle = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
         let icon = UIImage(systemName: symbol, withConfiguration: symbol == "heart" ? nil : iconStyle)?
-            .withTintColor(.white, renderingMode: .alwaysOriginal)
+            .withRenderingMode(.alwaysTemplate)
         if #available(iOS 15, *) {
             var configuration = UIButton.Configuration.plain()
             if #available(iOS 26, *) {
                 configuration = .glass()
-                configuration.baseBackgroundColor = UIColor(white: 0.12, alpha: 0.36)
+                configuration.baseBackgroundColor = Self.chromeSurface
                 button.backgroundColor = .clear
             }
             configuration.image = icon
-            configuration.baseForegroundColor = .white
+            configuration.baseForegroundColor = .label
             configuration.cornerStyle = .capsule
             button.configuration = configuration
         } else { button.setImage(icon, for: .normal) }
         chrome.addSubview(button)
     }
 
+    private static let chromeSurface = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 0.1, alpha: 0.36) : UIColor(white: 1, alpha: 0.32)
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let safe = view.safeAreaInsets, width = max(1, view.bounds.width - safe.left - safe.right)
         let photo = assets.indices.contains(selected) && assets[selected].mediaType == .image
-        let stripTop: CGFloat = photo ? 0 : 98
         let showStrip = storage.state.settings.showFilmstrip204 ?? true
+        let stripTop: CGFloat = photo ? 0 : (showStrip ? 108 : 98)
         strip.isHidden = !showStrip
         let height: CGFloat = controls.isHidden ? 0 : stripTop + (showStrip ? 54 : 0) + safe.bottom
         controls.frame = CGRect(x: safe.left, y: view.bounds.height - height, width: width, height: height)
@@ -205,6 +210,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         stage.frame = CGRect(x: safe.left, y: 0, width: width, height: max(1, stageBottom))
         if immersive { stage.frame = view.bounds }
         photoBackdrop.frame = view.bounds
+        photoBackdrop.alpha = traitCollection.userInterfaceStyle == .dark ? 0.46 : 0.74
         immersionShade.frame = view.bounds
         zoom.frame = stage.bounds
         if zoom.zoomScale == 1 {
@@ -305,6 +311,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                 if let result {
                     self.fullReady193 = true
                     self.image.image = result
+                    self.openingGhost?.image = result
                     self.updatePhotoBackdrop(result)
                 }
             }
@@ -363,11 +370,13 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         displayedFavorite = liked
         if #available(iOS 13, *) {
             let icon = UIImage(systemName: liked ? "heart.fill" : "heart")?
-                .withTintColor(liked ? .systemRed : .white, renderingMode: .alwaysOriginal)
+                .withRenderingMode(.alwaysTemplate)
             if #available(iOS 15, *), var configuration = favorite.configuration {
                 configuration.image = icon
+                configuration.baseForegroundColor = liked ? .systemRed : .label
                 favorite.configuration = configuration
             } else {
+                favorite.tintColor = liked ? .systemRed : .label
                 favorite.setImage(icon, for: .normal)
             }
         }
@@ -774,13 +783,18 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         guard let photo = openingImage199, let origin = openingFrame199,
               let window = view.window, !storage.state.settings.reducedMotion else { return }
         openingImage199 = nil; openingFrame199 = nil
-        let end = mediaFrame199(), ghost = ghost199(photo, at: view.convert(origin, from: window))
+        let end = mediaFrame199(), ghost = ghost199(fullReady193 ? (image.image ?? photo) : photo, at: view.convert(origin, from: window))
         guard !end.isEmpty else { ghost.removeFromSuperview(); return }
+        openingGhost = ghost
         media.alpha = 0; controls.alpha = 0
         UIView.animate(withDuration: 0.34, delay: 0, usingSpringWithDamping: 0.87, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
             ghost.frame = self.stage.convert(end, from: self.view); ghost.layer.cornerRadius = 0
             self.controls.alpha = 1
-        }) { _ in self.media.alpha = 1; ghost.removeFromSuperview() }
+        }) { _ in
+            self.openingGhost = nil
+            self.media.alpha = 1
+            ghost.removeFromSuperview()
+        }
     }
     @objc private func close() {
         guard !closing199 else { return }; closing199 = true

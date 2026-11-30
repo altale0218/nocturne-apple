@@ -24,7 +24,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         return button
     }()
     private var openingMore = false
-    private lazy var selectionMore = Theme.button("ellipsis", target: self, action: #selector(synchronize))
+    private lazy var selectionMore = Theme.button("checkmark.circle", target: self, action: #selector(chooseMode))
     private let foreground = UIView()
     private weak var drawerDismissControl: UIControl?
     private var shown: [MediaAsset193] = []
@@ -169,12 +169,12 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let headerBottom = safe.top + 72
         headerChrome.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: safe.top + 51)
         let right = view.bounds.width - safe.right - 16
-        let titleLeft = safe.left + 72
+        let titleLeft = safe.left + (selecting193 ? 128 : 72)
         let actionTop = safe.top + 3
         moreButton.frame = CGRect(x: right - 48, y: actionTop, width: 48, height: 48)
-        selectionMore.frame = moreButton.frame.offsetBy(dx: -56, dy: 0)
+        selectionMore.frame = CGRect(x: safe.left + 70, y: actionTop, width: 48, height: 48)
         navButton.frame = CGRect(x: safe.left + 14, y: actionTop, width: 48, height: 48)
-        let titleRight = selecting193 ? selectionMore.frame.minX : moreButton.frame.minX
+        let titleRight = moreButton.frame.minX
         titleLabel.frame = CGRect(x: titleLeft, y: actionTop, width: max(1, titleRight - titleLeft - 10), height: 48)
         let isPad = traitCollection.userInterfaceIdiom == .pad
         CATransaction.begin()
@@ -390,6 +390,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private func applySyncBadge(to cell: MediaCell, id: String) {
         let synced = !storage.envelope.privateMode && storage.state.sharedAlbumFingerprints?[id]?.isEmpty == false
         cell.syncBadge.isHidden = !synced
+        if synced { cell.configureSyncBadge(received: storage.state.receivedAlbumIdentifiers?.contains(id) == true) }
         cell.accessibilityValue = synced ? "已同步" : nil
     }
 
@@ -430,6 +431,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             self.returnViewport.addSubview(ghost)
             return self.returnViewport
         }
+        viewer.loadViewIfNeeded()
         present(viewer, animated: false)
     }
     func collectionView(_ collectionView: UICollectionView, willDisplay collectionCell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -941,12 +943,21 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         stack.translatesAutoresizingMaskIntoConstraints = false
         surface.addSubview(scroll)
         surface.addSubview(settings)
+        let version = UILabel()
+        version.text = "v" + Release.version
+        version.font = .preferredFont(forTextStyle: .caption1)
+        version.textColor = .secondaryLabel
+        version.translatesAutoresizingMaskIntoConstraints = false
+        surface.addSubview(version)
         scroll.addSubview(stack)
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: surface.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: surface.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 7),
             scroll.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -8),
+            version.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 26),
+            version.trailingAnchor.constraint(lessThanOrEqualTo: settings.leadingAnchor, constant: -8),
+            version.centerYAnchor.constraint(equalTo: settings.centerYAnchor),
             settings.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -18),
             settings.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
             settings.heightAnchor.constraint(equalToConstant: 48),
@@ -1036,6 +1047,9 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         guard sidebarRows193.indices.contains(sender.tag) else { return }
         let row = sidebarRows193[sender.tag]
         switch row.1 {
+        case "square.grid.2x2", "photo", "video", "heart", "chart.bar":
+            closeSidebar193()
+            row.2()
         case "gearshape", "iphone.and.arrow.forward", "square.on.square", "lock.shield", "arrow.down.circle", "globe": row.2()
         default: closeSidebar193(row.2)
         }
@@ -1130,10 +1144,10 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         if selecting193 { titleLabel.text = "已选 \(selected193.count)" }
         selectionMore.isHidden = !selecting193
         navButton.accessibilityLabel = selecting193 ? "退出多选" : "导航菜单"
-        moreButton.accessibilityLabel = selecting193 ? "切换全选" : "更多选项"
-        selectionMore.accessibilityLabel = "管理所选项目"
+        moreButton.accessibilityLabel = selecting193 ? "管理所选项目" : "更多选项"
+        selectionMore.accessibilityLabel = "切换全选"
         for (button, symbol) in [(navButton, selecting193 ? "xmark" : "line.3.horizontal"),
-                                 (moreButton, selecting193 ? "checkmark.circle" : "ellipsis"), (selectionMore, "ellipsis")] {
+                                 (moreButton, "ellipsis"), (selectionMore, "checkmark.circle")] {
             button.isEnabled = !deleting193
             guard #available(iOS 13, *) else {
                 button.setTitle(button === navButton ? (selecting193 ? "×" : "☰") : "•••", for: .normal)
@@ -1148,16 +1162,9 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
         view.setNeedsLayout()
         if #available(iOS 15, *) {
-            let menuButton = moreButton
-            if selecting193 {
-                menuButton.menu = nil; menuButton.showsMenuAsPrimaryAction = false
-                menuButton.removeTarget(self, action: #selector(chooseMode), for: .touchUpInside)
-                menuButton.addTarget(self, action: #selector(chooseMode), for: .touchUpInside)
-            } else {
-                menuButton.removeTarget(self, action: #selector(chooseMode), for: .touchUpInside)
-                menuButton.menu = UIMenu(children: displayMenu199())
-                menuButton.showsMenuAsPrimaryAction = true
-            }
+            moreButton.removeTarget(self, action: #selector(chooseMode), for: .touchUpInside)
+            moreButton.menu = UIMenu(children: selecting193 ? selectedActions() : displayMenu199())
+            moreButton.showsMenuAsPrimaryAction = true
         }
     }
     func collectionView(_ collectionView: UICollectionView, didDeselectItemAt indexPath: IndexPath) {
@@ -1231,22 +1238,34 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
               let index = shown.firstIndex(where: { $0.localIdentifier == assetID }) else { return nil }
         return IndexPath(item: index, section: 0)
     }
-    private func selectionMenu193() {
-        guard !selected193.isEmpty, !deleting193 else { return }
-        let alert = UIAlertController(title: "已选 \(selected193.count) 项", message: nil, preferredStyle: .actionSheet)
-        alert.addAction(UIAlertAction(title: "加入喜爱", style: .default) { _ in
-            self.storage.update { state in for id in self.selected193 { var value = state.records[id] ?? MediaRecord(); value.favorite = true; state.records[id] = value } }
+    @available(iOS 15, *)
+    private func selectedActions() -> [UIMenuElement] {
+        let unavailable: UIMenuElement.Attributes = selected193.isEmpty || deleting193 ? .disabled : []
+        var actions: [UIMenuElement] = [UIAction(title: "加入喜爱", image: UIImage(systemName: "heart"),
+                                                 attributes: unavailable) { [weak self] _ in
+            guard let self else { return }
+            self.storage.update { state in
+                for id in self.selected193 {
+                    var value = state.records[id] ?? MediaRecord()
+                    value.favorite = true
+                    state.records[id] = value
+                }
+            }
             do { try self.storage.save(); self.reload() } catch { self.selectionFailure193(error) }
-        })
+        }]
         let originals = shown.filter { selected193.contains($0.localIdentifier) && $0.native != nil }
         if !storage.envelope.privateMode, !originals.isEmpty {
-            alert.addAction(UIAlertAction(title: "加入 Private", style: .default) { [weak self] _ in
+            actions.append(UIAction(title: "加入 Private", image: UIImage(systemName: "lock.shield"),
+                                    attributes: unavailable) { [weak self] _ in
                 guard let self else { return }
-                DispatchQueue.main.async { self.importPrivate199?(self, originals) }
+                self.importPrivate199?(self, originals)
             })
         }
-        alert.addAction(UIAlertAction(title: "删除所选项目", style: .destructive) { _ in self.confirmBatchDelete193() })
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel)); anchor(alert); present(alert, animated: true)
+        actions.append(UIAction(title: "删除所选项目", image: UIImage(systemName: "trash"),
+                                attributes: unavailable.union(.destructive)) { [weak self] _ in
+            self?.confirmBatchDelete193()
+        })
+        return actions
     }
     private func confirmBatchDelete193() {
         confirmDelete193(shown.filter { selected193.contains($0.localIdentifier) })
@@ -1279,7 +1298,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         alert.addAction(UIAlertAction(title: "好", style: .default)); present(alert, animated: true)
     }
     private func anchor(_ alert: UIAlertController) { alert.popoverPresentationController?.sourceView = moreButton; alert.popoverPresentationController?.sourceRect = moreButton.bounds }
-    @objc private func synchronize() { if storage.envelope.privateMode && !selecting193 { repository.synchronize(); return }; if selecting193 { selectionMenu193(); return }; repository.requestAccess { [weak self] allowed in if allowed { self?.repository.synchronize() } else { self?.permissionNotice() } } }
+    @objc private func synchronize() { if storage.envelope.privateMode && !selecting193 { repository.synchronize(); return }; if selecting193 { return }; repository.requestAccess { [weak self] allowed in if allowed { self?.repository.synchronize() } else { self?.permissionNotice() } } }
     private func permissionNotice() { let alert = UIAlertController(title: Strings.photos, message: Strings.text("请在系统设置中允许读取照片。仅保存在 iCloud 的原片不会联网下载。", "Allow Photos access in Settings. iCloud-only originals are never downloaded by Nocturne.", "設定で写真へのアクセスを許可してください。iCloud のみの元ファイルはダウンロードしません。", "請在系統設定允許讀取照片。不會下載僅存在 iCloud 的原片。"), preferredStyle: .alert); alert.addAction(UIAlertAction(title: "OK", style: .default)); present(alert, animated: true) }
     @objc private func enteredForeground() {
         if presentedViewController == nil && view.window != nil {

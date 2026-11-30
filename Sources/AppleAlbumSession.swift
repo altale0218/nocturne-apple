@@ -719,9 +719,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         chooseAnother.addTarget(self, action: #selector(clearDevice), for: .touchUpInside)
         let deviceDetail = Self.card("所选设备", fields: [selectedDevice, chooseAnother])
         selectedDeviceCard = deviceDetail
-        let stack = UIStackView(arrangedSubviews: [pages, devices, pairingCard, connectionCard, deviceDetail, albumCard, start, statusCard])
+        let stack = UIStackView(arrangedSubviews: [devices, pairingCard, connectionCard, deviceDetail, albumCard, start, statusCard])
         stack.axis = .vertical; stack.spacing = 14
-        view.addSubview(scroll); scroll.addSubview(stack)
+        let footer = UIStackView(arrangedSubviews: [pages, UIView()])
+        footer.alignment = .center
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll); scroll.addSubview(stack); view.addSubview(footer)
         scroll.translatesAutoresizingMaskIntoConstraints = false; stack.translatesAutoresizingMaskIntoConstraints = false
         let preferredWidth = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -36)
         preferredWidth.priority = .defaultHigh
@@ -729,7 +732,10 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: footer.topAnchor),
+            footer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
+            footer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 18),
+            footer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -18),
             scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
             stack.centerXAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerXAnchor),
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 18),
@@ -1174,6 +1180,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         let manual = manualOptions?.isHidden == false
         let connected = verifiedAddress != nil && verifiedAddress == enteredAddress && canReceiveOrdinaryLibrary
         let canResume = resumeDeviceAddress != nil && resumeDeviceAddress == enteredAddress && verifiedPeerID != nil
+        pages.superview?.isHidden = hasSelection
         pages.isHidden = hasSelection
         deviceOptions?.isHidden = hasSelection
         pairingTools?.isHidden = !pairingPage

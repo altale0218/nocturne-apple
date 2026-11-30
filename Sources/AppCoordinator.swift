@@ -299,15 +299,40 @@ final class LandingController: UIViewController {
         super.viewDidLoad(); view.backgroundColor = Theme.background(dark193); view.isOpaque = true; view.accessibilityViewIsModal = true
         scroll.alwaysBounceVertical = true; view.addSubview(scroll)
         stack.axis = .vertical; stack.spacing = 16; stack.translatesAutoresizingMaskIntoConstraints = false; scroll.addSubview(stack)
+        let lock = UIImageView(image: UIImage(systemName: "lock.shield.fill"))
+        lock.tintColor = .systemYellow
+        lock.contentMode = .scaleAspectFit
+        lock.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        lock.isAccessibilityElement = false
+        stack.addArrangedSubview(lock)
         let brand = UILabel(); brand.text = privateMode ? "Nocturne Private" : "Nocturne"; brand.font = .systemFont(ofSize: 32, weight: .semibold); brand.textColor = Theme.text(dark193); brand.textAlignment = .center; stack.addArrangedSubview(brand)
         let description = UILabel(); description.font = .systemFont(ofSize: 14); description.numberOfLines = 0; description.textColor = Theme.muted(dark193)
         description.text = Strings.text("离线浏览，流畅珍藏。\n普通模式免密，Private 每次开启需密码。原片保留在系统相册，缩略图缓存始终加密。", "Offline memories, fluid browsing.\nOrdinary mode opens without a password. Private requires a password each time. Originals stay in Photos; thumbnail caches remain encrypted.", "オフラインで、軽快に。\n通常はパスワード不要。Private は起動時にパスワードが必要です。元ファイルは写真アプリに保持し、サムネイルは常に暗号化します。", "離線瀏覽，流暢珍藏。\n普通模式免密，Private 每次開啟需密碼。原片保留在系統相簿，縮圖快取始終加密。")
         stack.addArrangedSubview(description)
         password.isSecureTextEntry = true; password.placeholder = privateMode ? Strings.text("密码", "Password", "パスワード", "密碼") : Strings.text("Private 新密码 · 至少 10 位", "Private password · at least 10 characters", "Private パスワード・10文字以上", "Private 新密碼・至少10位")
         confirm.isSecureTextEntry = true; confirm.placeholder = Strings.text("再次输入密码", "Confirm password", "パスワードの確認", "再次輸入密碼")
-        for input in [password, confirm] { input.borderStyle = .roundedRect; input.backgroundColor = dark193 ? UIColor(white: 0.15, alpha: 1) : .white; input.heightAnchor.constraint(equalToConstant: 48).isActive = true; stack.addArrangedSubview(input) }
+        for input in [password, confirm] {
+            input.borderStyle = .none
+            input.layer.cornerRadius = 14
+            input.backgroundColor = .secondarySystemGroupedBackground
+            input.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 15, height: 1))
+            input.leftViewMode = .always
+            input.textContentType = privateMode ? .password : .newPassword
+            input.autocapitalizationType = .none
+            input.autocorrectionType = .no
+            input.heightAnchor.constraint(equalToConstant: 52).isActive = true
+            stack.addArrangedSubview(input)
+        }
         confirm.isHidden = privateMode
-        add(Strings.cancel, #selector(cancel193))
+        let close = Theme.button("xmark", target: self, action: #selector(cancel193))
+        close.accessibilityLabel = Strings.cancel
+        close.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(close)
+        NSLayoutConstraint.activate([
+            close.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            close.widthAnchor.constraint(equalToConstant: 44), close.heightAnchor.constraint(equalToConstant: 44)
+        ])
         add(privateMode ? Strings.text("解锁", "Unlock", "ロック解除", "解鎖") : Strings.text("启用 Private", "Enable Private", "Private を有効化", "啟用 Private"), #selector(privateOpen))
         if privateMode && biometricEnabled193 { add("Face ID / Touch ID 解锁", #selector(biometric193)) }
         status.font = .systemFont(ofSize: 12); status.numberOfLines = 0; status.textColor = .red; stack.addArrangedSubview(status)
@@ -332,7 +357,7 @@ final class LandingController: UIViewController {
         super.traitCollectionDidChange(previousTraitCollection)
         view.backgroundColor = Theme.background(dark193)
         for item in stack.arrangedSubviews { if let label = item as? UILabel, label !== status { label.textColor = Theme.text(dark193) } }
-        for input in [password, confirm] { input.backgroundColor = dark193 ? UIColor(white: 0.15, alpha: 1) : .white; input.textColor = Theme.text(dark193) }
+        for input in [password, confirm] { input.backgroundColor = .secondarySystemGroupedBackground; input.textColor = Theme.text(dark193) }
     }
     @objc private func cancel193() { dismiss(animated: true) }
     @objc private func privateOpen() {

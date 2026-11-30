@@ -2,6 +2,7 @@ import AVFoundation
 import CryptoKit
 import Foundation
 import Photos
+import os.log
 import UIKit
 import UniformTypeIdentifiers
 
@@ -235,8 +236,9 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
         let needsImportHistory = assets.contains { $0.mediaSubtypes.contains(.photoLive) && previous[$0.localIdentifier] == nil }
         let historyIndex = needsImportHistory ? try library.previouslyImportedLivePhotos(lease: lease) : .init()
         var ordered = [Row?](repeating: nil, count: assets.count)
-        try await withThrowingTaskGroup(of: (Int, Row?).self) { workers in
-            @Sendable func inspect(_ offset: Int) async throws -> (Int, Row?) {
+        var failures: [String: Int] = [:]
+        try await withThrowingTaskGroup(of: (Int, Row?, String?).self) { workers in
+            @Sendable func inspect(_ offset: Int) async throws -> (Int, Row?, String?) {
                 try Task.checkCancellation()
                 try storage.validateResourceLease193(lease)
                 if gentle { try await GalleryWorkBudget.waitForAnalysisWindow() }
@@ -248,7 +250,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
                         let manifest = try MobileAlbumManifest(id: id, layout: original.layout, captureMillis: original.captureMillis,
                             location: original.location, favorite: original.favorite, resources: original.resources,
                             embeddedMotion: original.embeddedMotion)
-                        return (offset, Row(asset: asset, manifest: manifest, original: row.original, reclaimed: row.reclaimed, needsHistoryReview: row.needsHistoryReview))
+                        return (offset, Row(asset: asset, manifest: manifest, original: row.original, reclaimed: row.reclaimed, needsHistoryReview: row.needsHistoryReview), nil)
                     }
                     if let related = try archive.original(for: asset) {
                         let archived = try MobileAlbumManifest(id: id, layout: .motion, captureMillis: related.captureMillis,
@@ -256,7 +258,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
                             embeddedMotion: related.embeddedMotion)
                         let reclaimed = try archive.released(archived.resources[0])
                         if reclaimed || (try? archive.verify(archived.resources[0])) != nil {
-                            return (offset, Row(asset: asset, manifest: archived, original: nil, reclaimed: reclaimed))
+                            return (offset, Row(asset: asset, manifest: archived, original: nil, reclaimed: reclaimed), nil)
                         }
                     }
                     let original = try await library.read(asset, lease: lease, allowICloud: allowICloud,
@@ -271,24 +273,31 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
                             embeddedMotion: linked.embeddedMotion)
                         let released = try archive.released(manifest.resources[0])
                         return (offset, Row(asset: asset, manifest: manifest, original: original,
-                                            reclaimed: released, needsHistoryReview: !released))
+                                            reclaimed: released, needsHistoryReview: !released), nil)
                     }
                     let history = historyIndex.identifiers.contains(asset.localIdentifier)
                         || (original.live && historyIndex.byteIdentities.contains(original.byteIdentity))
                         || previous[asset.localIdentifier]?.needsHistoryReview == true
                     return (offset, Row(asset: asset, manifest: try MobileAlbumManifest(id: id, item: original),
-                                        original: original, needsHistoryReview: linked != nil || history))
+                                        original: original, needsHistoryReview: linked != nil || history), nil)
                 } catch {
                     try Task.checkCancellation()
                     try storage.validateResourceLease193(lease)
-                    return (offset, nil)
+                    let kind = asset.mediaSubtypes.contains(.photoLive) ? "live" : asset.mediaType == .image ? "still" : "video"
+                    let nsError = error as NSError
+                    let reason: String
+                    if let mediaError = error as? MediaError193 { reason = String(describing: mediaError) }
+                    else if nsError.domain == PHPhotosErrorDomain { reason = "photos-\(nsError.code)" }
+                    else { reason = "other" }
+                    return (offset, nil, "\(kind):\(reason)")
                 }
             }
             var next = min(gentle ? 1 : allowICloud ? 2 : 3, assets.count), checked = 0
             for offset in 0..<next { workers.addTask { try await inspect(offset) } }
-            while let (offset, row) = try await workers.next() {
+            while let (offset, row, failure) = try await workers.next() {
                 ordered[offset] = row
                 if row == nil { unavailable += 1 }
+                if let failure { failures[failure, default: 0] += 1 }
                 if next < assets.count {
                     let offset = next
                     next += 1
@@ -297,6 +306,11 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
                 checked += 1
                 if checked == 1 || checked == assets.count || checked % 20 == 0 { progress(checked, assets.count) }
             }
+        }
+        if !gentle, !failures.isEmpty {
+            let summary = failures.sorted(by: { $0.key < $1.key }).map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
+            os_log("Album originals unavailable: %{public}@", log: OSLog(subsystem: "com.nocturne.vault", category: "AlbumSync"),
+                   type: .error, summary)
         }
         let rows = ordered.compactMap { $0 }
         return PhotoAlbumSource(storage: storage, library: library, lease: lease, allowICloud: allowICloud, rows: rows, unavailable: unavailable)
@@ -839,13 +853,15 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
             }
         }
         var proofs: [String: Set<String>] = [:]
+        var imports = Set<String>()
         for manifest in page.assets where confirmed.contains(manifest.id) {
             let receipt = try library.receipt(peer: peer, remoteID: manifest.id, lease: lease)
             if let identifier = receipt?.identifier ?? index.representative(manifest) {
                 proofs[identifier, default: []].insert(manifest.deletionFingerprint)
+                if receipt?.state == .verified { imports.insert(identifier) }
             }
         }
-        try storage.recordSharedAlbumChanges(proofs, lease: lease)
+        try storage.recordSharedAlbumChanges(proofs, received: imports, lease: lease)
         knownOriginals.flush()
         return confirmed.sorted()
     }

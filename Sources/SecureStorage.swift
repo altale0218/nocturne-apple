@@ -392,23 +392,27 @@ final class SecureStorage {
     }
 
     func recordSharedAlbumChanges(_ proofs: [String: Set<String>] = [:], deletions: Set<String> = [],
-                                  lease: Int) throws {
-        guard !proofs.isEmpty || !deletions.isEmpty else { return }
+                                  received: Set<String> = [], lease: Int) throws {
+        guard !proofs.isEmpty || !deletions.isEmpty || !received.isEmpty else { return }
         gate.lock(); defer { gate.unlock() }
         try validateResourceLease193(lease)
         guard !envelope.privateMode else { throw StorageError.locked }
         let oldProofs = stateValue.sharedAlbumFingerprints
         let oldDeletions = stateValue.sharedAlbumDeletions
+        let oldReceived = stateValue.receivedAlbumIdentifiers
         var known = oldProofs ?? [:]
         for (identifier, fingerprints) in proofs { known[identifier, default: []].formUnion(fingerprints) }
         let markers = (oldDeletions ?? []).union(deletions)
-        guard known != (oldProofs ?? [:]) || markers != (oldDeletions ?? []) else { return }
+        let imports = (oldReceived ?? []).union(received)
+        guard known != (oldProofs ?? [:]) || markers != (oldDeletions ?? []) || imports != (oldReceived ?? []) else { return }
+        stateValue.receivedAlbumIdentifiers = imports
         stateValue.sharedAlbumFingerprints = known
         stateValue.sharedAlbumDeletions = markers
         do { try save() }
         catch {
             stateValue.sharedAlbumFingerprints = oldProofs
             stateValue.sharedAlbumDeletions = oldDeletions
+            stateValue.receivedAlbumIdentifiers = oldReceived
             throw error
         }
     }

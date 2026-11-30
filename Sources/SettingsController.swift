@@ -894,10 +894,10 @@ private enum AppleUpdateNetwork {
 }
 
 @available(iOS 14.0, *)
-private final class AccentPaletteController: UIViewController {
+private final class AccentPaletteController: UIViewController, UIColorPickerViewControllerDelegate {
     var applyColor: ((String) -> Bool)?
     private let colorWell = UIColorWell()
-    private let hexLabel = UILabel()
+    private let custom = UIButton(type: .system)
     private var swatches: [UIButton] = []
     private let colors: [(label: String, hex: String)] = [
         (Strings.text("蓝色", "Blue", "ブルー", "藍色"), "#2969DB"),
@@ -926,26 +926,12 @@ private final class AccentPaletteController: UIViewController {
             title: Strings.text("应用", "Apply", "適用", "套用"), style: .done,
             target: self, action: #selector(apply))
 
-        let customColor = Strings.text("自选颜色", "Custom color", "カスタムカラー", "自選顏色")
-        colorWell.title = customColor
-        colorWell.accessibilityLabel = customColor
-        colorWell.supportsAlpha = false
-        colorWell.addTarget(self, action: #selector(refreshSelection), for: .valueChanged)
-        hexLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
-        hexLabel.textColor = .label
-        let colorLabel = UILabel()
-        colorLabel.text = customColor
-        colorLabel.font = .preferredFont(forTextStyle: .subheadline)
-        colorLabel.textColor = .secondaryLabel
-        colorLabel.isAccessibilityElement = false
-        let colorDetails = UIStackView(arrangedSubviews: [colorLabel, hexLabel])
-        colorDetails.axis = .vertical
-        let preview = UIStackView(arrangedSubviews: [colorWell, colorDetails])
-        preview.spacing = 16
-        preview.alignment = .center
-        colorWell.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        preview.heightAnchor.constraint(equalToConstant: 52).isActive = true
-
+        custom.setImage(UIImage(systemName: "plus"), for: .normal)
+        custom.accessibilityLabel = Strings.text("添加自选颜色", "Add custom color", "カスタムカラーを追加", "加入自選顏色")
+        custom.layer.cornerRadius = 12
+        custom.heightAnchor.constraint(equalToConstant: 50).isActive = true
+        custom.widthAnchor.constraint(equalToConstant: 68).isActive = true
+        custom.addTarget(self, action: #selector(chooseCustom), for: .touchUpInside)
         let presets = UIStackView()
         presets.axis = .vertical
         presets.spacing = 12
@@ -971,7 +957,8 @@ private final class AccentPaletteController: UIViewController {
             presets.addArrangedSubview(row)
         }
 
-        let stack = UIStackView(arrangedSubviews: [preview, presets])
+        let footer = UIStackView(arrangedSubviews: [custom, UIView()])
+        let stack = UIStackView(arrangedSubviews: [presets, footer])
         stack.axis = .vertical
         stack.spacing = 20
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -996,13 +983,34 @@ private final class AccentPaletteController: UIViewController {
 
     @objc private func refreshSelection() {
         let hex = selectedHex
-        hexLabel.text = hex
+        let customSelected = hex != nil && !colors.contains { $0.hex == hex }
+        custom.backgroundColor = customSelected ? colorWell.selectedColor : .secondarySystemGroupedBackground
+        custom.tintColor = customSelected ? .white : .label
+        custom.accessibilityValue = customSelected ? hex : nil
         navigationItem.rightBarButtonItem?.isEnabled = hex != nil
         for (index, button) in swatches.enumerated() {
             let selected = colors[index].hex == hex
             button.setImage(selected ? UIImage(systemName: "checkmark") : nil, for: .normal)
             button.accessibilityTraits = selected ? [.button, .selected] : .button
         }
+    }
+
+    @objc private func chooseCustom() {
+        let picker = UIColorPickerViewController()
+        picker.supportsAlpha = false
+        picker.selectedColor = colorWell.selectedColor ?? .systemBlue
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
+        colorWell.selectedColor = viewController.selectedColor
+        refreshSelection()
+    }
+
+    func colorPickerViewControllerDidSelectColor(_ viewController: UIColorPickerViewController) {
+        colorWell.selectedColor = viewController.selectedColor
+        refreshSelection()
     }
 
     @objc private func cancel() {
