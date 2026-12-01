@@ -535,7 +535,7 @@ private struct AppleAlbumSession {
     }
 }
 
-final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegate, NetServiceDelegate, UITabBarDelegate {
+final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegate, NetServiceDelegate {
     private let nearbyDevices = UIStackView()
     private var deviceBrowser: NetServiceBrowser?
     private var discoveryDeadline: DispatchWorkItem?
@@ -570,7 +570,8 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
     }
     private var selectedTab = SyncTab.connect
-    private let syncTabs = UITabBar()
+    private let syncTabs = UISegmentedControl()
+    private var renderedTab: SyncTab?
     private var autoDiscovery: Bool {
         UserDefaults.standard.object(forKey: "albumSync.autoDiscovery") as? Bool ?? true
     }
@@ -809,6 +810,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
             layoutMetrics()
+        }
+        if let previousTraitCollection,
+           traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection)
+            || previousTraitCollection.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            renderedTab = nil
+            refreshSyncTabs()
         }
     }
 
@@ -1180,7 +1187,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         nearbyDevices.isUserInteractionEnabled = !running
         let controls: [UIControl] = [address, pairing, connectDevice, start, searchDevices, verifyArchives]
         controls.forEach { $0.isEnabled = !running }
-        syncTabs.items?.forEach { $0.isEnabled = !running }
+        syncTabs.isEnabled = !running
         chooseAnother.isEnabled = !running
         navigationController?.isModalInPresentation = running
         navigationItem.leftBarButtonItem = running
@@ -1257,18 +1264,13 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         let surface = NativeGlass193()
         surface.translatesAutoresizingMaskIntoConstraints = false
         syncTabs.translatesAutoresizingMaskIntoConstraints = false
-        syncTabs.delegate = self
-        syncTabs.itemPositioning = .fill
-        syncTabs.tintColor = Theme.accent(storage.state.settings.accentHex)
-        let appearance = UITabBarAppearance()
-        appearance.configureWithTransparentBackground()
-        syncTabs.standardAppearance = appearance
-        syncTabs.scrollEdgeAppearance = appearance
-        syncTabs.items = SyncTab.allCases.map { tab in
-            let item = UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), tag: tab.rawValue)
-            item.accessibilityIdentifier = "album-sync-tab-\(tab.rawValue)"
-            return item
+        syncTabs.accessibilityIdentifier = "album-sync-tabs"
+        let accent = Theme.accent(storage.state.settings.accentHex)
+        syncTabs.selectedSegmentTintColor = accent.withAlphaComponent(0.16)
+        for tab in SyncTab.allCases {
+            syncTabs.insertSegment(with: tab.title, at: tab.rawValue, animated: false)
         }
+        syncTabs.addTarget(self, action: #selector(syncTabChanged), for: .valueChanged)
         surface.contentView.addSubview(syncTabs)
         let width = surface.widthAnchor.constraint(equalToConstant: 288)
         width.priority = .defaultHigh
@@ -1276,14 +1278,44 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             width,
             syncTabs.leadingAnchor.constraint(equalTo: surface.contentView.leadingAnchor, constant: 4),
             syncTabs.trailingAnchor.constraint(equalTo: surface.contentView.trailingAnchor, constant: -4),
-            syncTabs.topAnchor.constraint(equalTo: surface.contentView.topAnchor),
-            syncTabs.bottomAnchor.constraint(equalTo: surface.contentView.bottomAnchor)
+            syncTabs.topAnchor.constraint(equalTo: surface.contentView.topAnchor, constant: 4),
+            syncTabs.bottomAnchor.constraint(equalTo: surface.contentView.bottomAnchor, constant: -4)
         ])
+        refreshSyncTabs()
         return surface
     }
 
-    func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
-        guard let tab = SyncTab(rawValue: item.tag), selectedTab != tab, job == nil else { return }
+    private func refreshSyncTabs() {
+        guard syncTabs.numberOfSegments == SyncTab.allCases.count, renderedTab != selectedTab else { return }
+        syncTabs.selectedSegmentIndex = selectedTab.rawValue
+        let accent = Theme.accent(storage.state.settings.accentHex)
+        let fontSize = min(13, UIFontMetrics(forTextStyle: .caption1).scaledValue(for: 11, compatibleWith: traitCollection))
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 35))
+        for tab in SyncTab.allCases {
+            let color = (tab == selectedTab ? accent : UIColor.label).resolvedColor(with: traitCollection)
+            let icon = UIImage(systemName: tab.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+            let title = tab.title as NSString
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            let size = title.size(withAttributes: attributes)
+            let badge = renderer.image { _ in
+                if let icon {
+                    let scale = min(18 / icon.size.width, 16 / icon.size.height)
+                    let width = icon.size.width * scale
+                    let height = icon.size.height * scale
+                    icon.withTintColor(color, renderingMode: .alwaysOriginal).draw(in:
+                        CGRect(x: (64 - width) / 2, y: 1 + (16 - height) / 2, width: width, height: height))
+                }
+                title.draw(at: CGPoint(x: (64 - size.width) / 2, y: 20), withAttributes: attributes)
+            }.withRenderingMode(.alwaysOriginal)
+            badge.accessibilityLabel = tab.title
+            syncTabs.setImage(badge, forSegmentAt: tab.rawValue)
+        }
+        renderedTab = selectedTab
+    }
+
+    @objc private func syncTabChanged() {
+        guard let tab = SyncTab(rawValue: syncTabs.selectedSegmentIndex), selectedTab != tab, job == nil else { return }
         selectedTab = tab
         if tab != .pair { view.endEditing(true) }
         switchDevicePage()
@@ -1299,9 +1331,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         let showingSettings = selectedTab == .settings
         let choosingDevice = pairingPage || !hasSelection
         settingsCard?.isHidden = !showingSettings
-        if syncTabs.selectedItem?.tag != selectedTab.rawValue {
-            syncTabs.selectedItem = syncTabs.items?.first { $0.tag == selectedTab.rawValue }
-        }
+        refreshSyncTabs()
         deviceOptions?.isHidden = showingSettings || !choosingDevice
         pairingTools?.isHidden = !pairingPage
         if !pairingPage { manualOptions?.isHidden = true }

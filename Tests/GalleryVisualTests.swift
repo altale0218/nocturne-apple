@@ -86,10 +86,13 @@ final class GalleryVisualTests: XCTestCase {
         launchGallery(app)
         app.buttons["导航菜单"].firstMatch.tap()
         app.buttons["手机相册同步"].firstMatch.tap()
-        let settings = app.tabBars.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "album-sync-tab-2", "同步设置")).firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.tabBars.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "album-sync-tab-0", "连接设备")).firstMatch.isHittable)
-        XCTAssertTrue(app.tabBars.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "album-sync-tab-1", "配对设备")).firstMatch.isHittable)
+        let syncTabs = app.segmentedControls["album-sync-tabs"]
+        XCTAssertTrue(syncTabs.waitForExistence(timeout: 10))
+        XCTAssertEqual(syncTabs.buttons.count, 3)
+        let settings = syncTabs.buttons.element(boundBy: 2)
+        XCTAssertTrue(settings.isHittable)
+        XCTAssertTrue(syncTabs.buttons.element(boundBy: 0).isHittable)
+        XCTAssertTrue(syncTabs.buttons.element(boundBy: 1).isHittable)
         settings.tap()
         XCTAssertTrue(app.buttons["连接帮助与诊断"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["核验 Android 原件备份"].firstMatch.exists)
