@@ -263,8 +263,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         playerLayer.frame = visibleMediaBounds
         chrome.frame = CGRect(x: immersive ? safe.left : 0, y: safe.top, width: width, height: 64)
         if traitCollection.userInterfaceIdiom == .pad {
-            topFrost.frame = CGRect(x: 0, y: max(0, safe.top - 14), width: stage.bounds.width, height: 22)
-            applyBlurMask(to: topFrost, holdUntil: 0)
+            topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 28)
+            applyBlurMask(to: topFrost, holdUntil: safe.top)
         } else {
             topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 12)
             applyBlurMask(to: topFrost, holdUntil: max(0, safe.top - 22))

@@ -189,8 +189,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         statusFrost.frame = CGRect(x: 0, y: 0, width: view.bounds.width,
-                                   height: safe.top + (isPad ? 9 : 85))
-        applyBlurMask(to: statusFrost, holdUntil: isPad ? 0 : max(0, safe.top - 12))
+                                   height: safe.top + (isPad ? 28 : 85))
+        applyBlurMask(to: statusFrost, holdUntil: isPad ? safe.top : max(0, safe.top - 12))
         CATransaction.commit()
 
         let previousTop = collection.contentInset.top, atTop = collection.contentOffset.y <= -collection.contentInset.top + 1

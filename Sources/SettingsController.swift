@@ -95,9 +95,28 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
     override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sections[section].count }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { sections[section].isEmpty ? nil : titles[section] }
+    private var languageOptions: [(value: String, title: String)] {
+        [
+            ("zh-Hans", Strings.text("简体中文", "Simplified Chinese", "簡体字中国語", "簡體中文")),
+            ("en", Strings.text("英语", "English", "英語", "英文")),
+            ("zh-Hant", Strings.text("繁体中文", "Traditional Chinese", "繁体字中国語", "繁體中文")),
+            ("ja", Strings.text("日语", "Japanese", "日本語", "日文"))
+        ]
+    }
+
+    private func appearanceTitle(_ value: Appearance) -> String {
+        switch value {
+        case .system: return Strings.text("跟随系统", "Follow system", "システムに従う", "跟隨系統")
+        case .light: return Strings.text("浅色", "Light", "ライト", "淺色")
+        case .dark: return Strings.text("深色", "Dark", "ダーク", "深色")
+        }
+    }
+
+    private var appearanceOptions: [Appearance] { [.system, .light, .dark] }
+
     private func label(_ id: String) -> String {
-        if id == "crashReport" { return "上传崩溃报告" }
-        if id == "storageAudit" { return "本机存储明细" }
+        if id == "crashReport" { return Strings.text("上传崩溃报告", "Upload crash report", "クラッシュレポートを送信", "上傳當機報告") }
+        if id == "storageAudit" { return Strings.text("本机存储明细", "Local storage details", "端末のストレージ内訳", "本機儲存明細") }
         switch id {
         case "filmstrip": return Strings.text("显示底部预览条", "Show the filmstrip", "プレビュー列を表示", "顯示底部預覽條")
         case "swipeDismiss": return Strings.text("下滑退出查看器", "Swipe down to close viewer", "下にスワイプして閉じる", "下滑退出檢視器")
@@ -114,22 +133,22 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         case "markLoop": return Strings.text("从标点循环预览", "Preview around marker", "マークから繰り返す", "從標點循環預覽")
         case "markWindow": return Strings.text("标点预览循环时长", "Marker preview loop duration", "マークプレビューの長さ", "標點預覽循環時長")
         case "appearance": return Strings.text("深浅色", "Appearance", "外観", "深淺色")
-        case "square": return "1:1方形缩略图"
-        case "squareCorners": return "1:1卡片保留圆角"
-        case "biometric": return "生物识别解锁"
-        case "language": return "语言 / Language / 言語"
+        case "square": return Strings.text("1:1方形缩略图", "Square thumbnails (1:1)", "正方形のサムネイル（1:1）", "1:1 方形縮圖")
+        case "squareCorners": return Strings.text("1:1卡片保留圆角", "Round square thumbnail corners", "正方形サムネイルの角を丸くする", "1:1 縮圖保留圓角")
+        case "biometric": return Strings.text("生物识别解锁", "Biometric unlock", "生体認証でロック解除", "生物辨識解鎖")
+        case "language": return Strings.text("语言", "Language", "言語", "語言")
         case "accent": return Strings.text("主题色", "Accent color", "アクセントカラー", "主題色")
         case "motion": return Strings.text("减少动态效果", "Reduce motion", "視差効果を減らす", "減少動態效果")
         case "names": return Strings.text("按拍摄日期分组", "Group by capture date", "撮影日ごとにまとめる", "按拍攝日期分組")
         case "views": return Strings.text("显示观看次数", "Show view counts", "閲覧回数を表示", "顯示觀看次數")
         case "duration": return Strings.text("显示视频时长", "Show video duration", "動画の長さを表示", "顯示影片時長")
         case "sync": return Strings.text("开启自动同步", "Sync on open", "起動時に同期", "開啟自動同步")
-        case "activityCache": return "实时活动 · 缩略图准备"
-        case "activitySync": return "实时活动 · 图库同步"
-        case "activityDuplicateReview": return "实时活动 · 重复与相似项目"
-        case "activityTest": return "测试灵动岛 · 20 秒"
-        case "releaseMotionArchive": return "释放实况原件归档"
-        case "activityUnavailable": return "实时活动 · 当前安装包未包含扩展"
+        case "activityCache": return Strings.text("实时活动 · 缩略图准备", "Live Activity · Thumbnail preparation", "ライブアクティビティ・サムネイルの準備", "即時動態 · 縮圖準備")
+        case "activitySync": return Strings.text("实时活动 · 图库同步", "Live Activity · Library sync", "ライブアクティビティ・ライブラリ同期", "即時動態 · 圖庫同步")
+        case "activityDuplicateReview": return Strings.text("实时活动 · 重复与相似项目", "Live Activity · Duplicate and similar items", "ライブアクティビティ・重複と類似項目", "即時動態 · 重複與相似項目")
+        case "activityTest": return Strings.text("测试灵动岛 · 20 秒", "Test Dynamic Island · 20 seconds", "Dynamic Island をテスト・20秒", "測試動態島 · 20 秒")
+        case "releaseMotionArchive": return Strings.text("释放实况原件归档", "Free Live Photo archive storage", "Live Photos のオリジナルアーカイブを解放", "釋放原況照片原始檔封存")
+        case "activityUnavailable": return Strings.text("实时活动 · 当前安装包未包含扩展", "Live Activities · Extension unavailable", "ライブアクティビティ・機能拡張なし", "即時動態 · 目前安裝包未包含延伸功能")
         case "preview": return Strings.text("同时预览视频", "Video previews", "動画プレビュー", "同時預覽影片")
         case "limit": return Strings.text("并行视频上限", "Preview limit", "同時動画の上限", "並行影片上限")
         case "back": return Strings.text("双击左侧回退", "Double-tap left rewind", "左をダブルタップで戻る", "雙擊左側後退")
@@ -199,9 +218,9 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         if id == "lead" { cell.detailTextLabel?.text = "\(Int(p.markerLead)) s" }
         if id == "markWindow" { cell.detailTextLabel?.text = "\(Int(p.markerWindow)) s" }
         if id == "fine" { cell.detailTextLabel?.text = "\(p.finePixels) pt" }
-        if id == "language" { cell.detailTextLabel?.text = Strings.language }
-        if id == "biometric" { cell.detailTextLabel?.text = storage.envelope.biometric193 == true ? "已启用" : "未启用" }
-        if id == "appearance" { cell.detailTextLabel?.text = p.appearance.rawValue }
+        if id == "language" { cell.detailTextLabel?.text = languageOptions.first { $0.value == Strings.language }?.title }
+        if id == "biometric" { cell.detailTextLabel?.text = storage.envelope.biometric193 == true ? Strings.text("已启用", "Enabled", "有効", "已啟用") : Strings.text("未启用", "Disabled", "無効", "未啟用") }
+        if id == "appearance" { cell.detailTextLabel?.text = appearanceTitle(p.appearance) }
         cell.accessibilityIdentifier = id == "accent" ? "settings-accent" : nil
         if id == "accent" {
             let swatch = UIView(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
@@ -246,15 +265,13 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
             selected = String(preferences.sizePreset)
             apply = { $0.settings.gallerySize122 = Int($1) }
         case "language":
-            names = ["简体中文", "English", "繁體中文", "日本語"]
-            values = ["zh-Hans", "en", "zh-Hant", "ja"]
+            names = languageOptions.map(\.title)
+            values = languageOptions.map(\.value)
             selected = Strings.language
             apply = { state, value in state.settings.language = value; Strings.language = value }
         case "appearance":
-            names = [Strings.text("跟随系统", "System", "システム", "跟隨系統"),
-                     Strings.text("浅色", "Light", "ライト", "淺色"),
-                     Strings.text("深色", "Dark", "ダーク", "深色")]
-            values = ["system", "light", "dark"]
+            names = appearanceOptions.map(appearanceTitle)
+            values = appearanceOptions.map(\.rawValue)
             selected = preferences.appearance.rawValue
             apply = { state, value in
                 if let appearance = Appearance(rawValue: value) { state.settings.appearance = appearance }
@@ -330,8 +347,10 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         case "markWindow": number(id, current: storage.state.settings.markerWindow, range: 1...120) { $0.settings.markerWindow122 = $1 }
         case "fine": number(id, current: storage.state.settings.finePixels, range: 1...6) { $0.settings.finePixels122 = $1 }
         case "biometric": configureBiometric193()
-        case "language": choices(id, names: ["简体中文", "English", "繁體中文", "日本語"], values: ["zh-Hans", "en", "zh-Hant", "ja"]) { state, value in state.settings.language = value; Strings.language = value }
-        case "appearance": choices(id, names: [Strings.text("跟随系统", "System", "システム", "跟隨系統"), Strings.text("浅色", "Light", "ライト", "淺色"), Strings.text("深色", "Dark", "ダーク", "深色")], values: ["system", "light", "dark"]) { $0.settings.appearance = Appearance(rawValue: $1)! }
+        case "language": choices(id, names: languageOptions.map(\.title), values: languageOptions.map(\.value)) { state, value in state.settings.language = value; Strings.language = value }
+        case "appearance": choices(id, names: appearanceOptions.map(appearanceTitle), values: appearanceOptions.map(\.rawValue)) { state, value in
+            if let appearance = Appearance(rawValue: value) { state.settings.appearance = appearance }
+        }
         case "accent": chooseAccent()
         case "limit": number(id, current: Double(storage.state.settings.maximumPreviews), range: 1...16) { $0.settings.maximumPreviews = Int($1) }
         case "back": number(id, current: storage.state.settings.skipBackward, range: 1...120) { $0.settings.skipBackward = $1 }
@@ -459,6 +478,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         self.storage.update { apply(&$0, value) }
                 try? self.storage.save()
         self.title = Strings.settings
+        navigationItem.searchController?.searchBar.placeholder = Strings.text("搜索设置", "Search settings", "設定を検索", "搜尋設定")
         self.applyAppearance()
         self.refreshTitles()
         self.refreshSections()
