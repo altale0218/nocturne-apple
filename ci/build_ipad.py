@@ -96,7 +96,8 @@ def run_simulator_tests(family, model, udid, app, simulator_build, env, only_pho
 
 def capture_gallery(family, simulator, app, test_build, env):
     model, udid = simulator
-    run(['xcrun', 'simctl', 'bootstatus', udid, '-b'], 'gallery-boot.log', env, 240)
+    boot_timeout = 360 if family == 'iPad' else 240
+    run(['xcrun', 'simctl', 'bootstatus', udid, '-b'], 'gallery-boot.log', env, boot_timeout)
     run(['xcrun', 'simctl', 'install', udid, str(app)], 'gallery-install.log', env, 240)
     app_id = plistlib.loads((app / 'Info.plist').read_bytes())['CFBundleIdentifier']
 
