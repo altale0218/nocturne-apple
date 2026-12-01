@@ -227,12 +227,15 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
     }
 
     @objc private func showWindows() {
-        view.endEditing(true)
+        guard presentedViewController == nil else { return }
+        field.resignFirstResponder()
         let controller = BrowserWindowsController(pages: pages, selected: current)
         controller.selectPage = { [weak self] page in self?.select(page) }
         controller.closePage = { [weak self] page in self?.removePage(page) }
         controller.addPage = { [weak self] in self?.addTab() }
         let navigation = UINavigationController(rootViewController: controller)
+        navigation.modalPresentationStyle = .pageSheet
+        navigation.navigationBar.accessibilityIdentifier = "browser-tab-sheet"
         navigation.sheetPresentationController?.detents = [.medium(), .large()]
         navigation.sheetPresentationController?.prefersGrabberVisible = true
         present(navigation, animated: true)
@@ -442,6 +445,7 @@ private final class BrowserWindowsController: UITableViewController {
             guard let self else { return }
             self.dismiss(animated: true) { self.addPage?() }
         })
+        navigationItem.rightBarButtonItem?.accessibilityIdentifier = "browser-add-tab"
         refreshAddButton()
     }
 

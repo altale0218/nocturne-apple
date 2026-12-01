@@ -73,7 +73,9 @@ final class GalleryVisualTests: XCTestCase {
         let tabs = app.buttons["标签页"]
         XCTAssertTrue(tabs.isHittable)
         tabs.tap()
-        XCTAssertTrue(app.staticTexts["没有打开的标签页"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["browser-tab-sheet"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["browser-add-tab"].isHittable)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
         attach("browser-tab-sheet")
 
         app.terminate()
