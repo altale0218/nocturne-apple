@@ -552,7 +552,26 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     private let connectDevice = UIButton(type: .system)
     private let searchDevices = UIButton(type: .system)
     private let discoveryStatus = UILabel()
-    private let pages = UISegmentedControl(items: ["连接设备", "配对设备"])
+    private enum SyncTab: Int, CaseIterable {
+        case connect, pair, settings
+        var title: String {
+            switch self {
+            case .connect: return "连接设备"
+            case .pair: return "配对设备"
+            case .settings: return "同步设置"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .connect: return "wifi"
+            case .pair: return "link"
+            case .settings: return "gearshape"
+            }
+        }
+    }
+    private var selectedTab = SyncTab.connect
+    private var tabButtons: [UIButton] = []
+    private var settingsCard: UIView?
     private var connectionOptions: UIView?
     private var pairingOptions: UIView?
     private var syncOptions: UIView?
@@ -628,8 +647,6 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         discoveryStatus.adjustsFontForContentSizeCategory = true
         discoveryStatus.textColor = .secondaryLabel
         discoveryStatus.numberOfLines = 0
-        pages.selectedSegmentIndex = 0
-        pages.addTarget(self, action: #selector(switchDevicePage), for: .valueChanged)
         start.configuration = Self.action(title: "核对并预估", symbol: "arrow.left.arrow.right", primary: true)
         start.addTarget(self, action: #selector(run), for: .touchUpInside)
         for button in [pairing, connectDevice, start] {
@@ -707,7 +724,6 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         verifyArchives.addTarget(self, action: #selector(checkAndroidArchives), for: .touchUpInside)
         let albumCard = Self.card("同步范围", fields: [
             Self.label("双向核对全部照片和视频。Android 收到的项目会放入 Nocturne 相册；同步可能从 iCloud 下载原片。不会删除原片。", style: .subheadline),
-            verifyArchives
         ])
         syncOptions = albumCard
         let scroll = UIScrollView()
@@ -719,11 +735,29 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         chooseAnother.addTarget(self, action: #selector(clearDevice), for: .touchUpInside)
         let deviceDetail = Self.card("所选设备", fields: [selectedDevice, chooseAnother])
         selectedDeviceCard = deviceDetail
-        let stack = UIStackView(arrangedSubviews: [devices, pairingCard, connectionCard, deviceDetail, albumCard, start, statusCard])
+        let settingsHelp = UIButton(type: .system)
+        settingsHelp.configuration = Self.action(title: "连接帮助与诊断", symbol: "questionmark.circle")
+        settingsHelp.addTarget(self, action: #selector(showConnectionHelp), for: .touchUpInside)
+        let archiveHint = Self.label("核验原件备份前，请在「连接设备」中连接 Android。", style: .footnote)
+        archiveHint.textColor = .secondaryLabel
+        var settingsFields: [UIView] = [settingsHelp, archiveHint, verifyArchives]
+        if #available(iOS 16.2, *), NocturneTaskActivity.shipped {
+            let activity = UISwitch()
+            activity.isOn = NocturneTaskActivity.wants(.sync)
+            activity.accessibilityLabel = "图库同步实时活动"
+            activity.addAction(UIAction { [weak activity] _ in
+                if let activity { NocturneTaskActivity.setEnabled(activity.isOn, for: .sync) }
+            }, for: .valueChanged)
+            let row = UIStackView(arrangedSubviews: [Self.label("图库同步实时活动", style: .body), activity])
+            row.alignment = .center
+            row.spacing = 12
+            settingsFields.insert(row, at: 0)
+        }
+        let settings = Self.card("同步设置", fields: settingsFields)
+        settingsCard = settings
+        let stack = UIStackView(arrangedSubviews: [devices, pairingCard, connectionCard, deviceDetail, albumCard, start, settings, statusCard])
         stack.axis = .vertical; stack.spacing = 14
-        let footer = UIStackView(arrangedSubviews: [pages, UIView()])
-        footer.alignment = .center
-        footer.translatesAutoresizingMaskIntoConstraints = false
+        let footer = makeSyncTabBar()
         view.addSubview(scroll); scroll.addSubview(stack); view.addSubview(footer)
         scroll.translatesAutoresizingMaskIntoConstraints = false; stack.translatesAutoresizingMaskIntoConstraints = false
         let preferredWidth = stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -36)
@@ -735,7 +769,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             scroll.bottomAnchor.constraint(equalTo: footer.topAnchor),
             footer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
             footer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 18),
-            footer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -18),
+            footer.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -18),
+            footer.widthAnchor.constraint(lessThanOrEqualToConstant: 400),
+            footer.heightAnchor.constraint(equalToConstant: 64),
             scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
             stack.centerXAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerXAnchor),
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 18),
@@ -747,7 +783,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         if !trustedDevices.isEmpty {
             status.text = "选择要同步的设备。"
         } else {
-            pages.selectedSegmentIndex = 1
+            selectedTab = .pair
             status.text = "在 Android 打开「同步设备」，确保两台设备连接同一个局域网。"
         }
         switchDevicePage()
@@ -1079,7 +1115,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
 
     private func refreshNearbyDevices() {
         for view in nearbyDevices.arrangedSubviews { nearbyDevices.removeArrangedSubview(view); view.removeFromSuperview() }
-        let isPairing = pages.selectedSegmentIndex == 1
+        let isPairing = selectedTab == .pair
         let trustedAddresses = Set(trustedDevices.map { $0.address })
         let devices = isPairing
             ? nearbyAddresses.map { (name: $0.key, address: $0.value, id: nil as String?) }.filter { !trustedAddresses.contains($0.address) }
@@ -1120,7 +1156,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
 
     private func setBusy(_ running: Bool) {
         nearbyDevices.isUserInteractionEnabled = !running
-        let controls: [UIControl] = [address, pages, pairing, connectDevice, start, searchDevices, verifyArchives]
+        let controls: [UIControl] = [address, pairing, connectDevice, start, searchDevices, verifyArchives] + tabButtons
         controls.forEach { $0.isEnabled = !running }
         chooseAnother.isEnabled = !running
         navigationController?.isModalInPresentation = running
@@ -1179,24 +1215,84 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         switchDevicePage()
     }
 
+    private func makeSyncTabBar() -> UIView {
+        let effect: UIVisualEffect
+        if #available(iOS 26, *) { effect = UIGlassEffect(style: .regular) }
+        else { effect = UIBlurEffect(style: .systemMaterial) }
+        let surface = UIVisualEffectView(effect: effect)
+        surface.layer.cornerRadius = 32
+        surface.clipsToBounds = true
+        surface.translatesAutoresizingMaskIntoConstraints = false
+        let buttons = UIStackView()
+        buttons.distribution = .fillEqually
+        buttons.spacing = 3
+        buttons.translatesAutoresizingMaskIntoConstraints = false
+        let accent = Theme.accent(storage.state.settings.accentHex)
+        tabButtons = SyncTab.allCases.map { tab in
+            let button = UIButton(type: .system)
+            button.accessibilityIdentifier = "album-sync-tab-\(tab.rawValue)"
+            button.configurationUpdateHandler = { button in
+                var config = UIButton.Configuration.plain()
+                config.title = tab.title
+                config.image = UIImage(systemName: tab.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold))
+                config.imagePlacement = .top
+                config.imagePadding = 3
+                config.contentInsets = .init(top: 4, leading: 9, bottom: 4, trailing: 9)
+                config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                    var result = attributes
+                    result.font = .preferredFont(forTextStyle: .caption1)
+                    return result
+                }
+                config.baseForegroundColor = button.isSelected ? accent : .label
+                config.background.backgroundColor = button.isSelected ? .tertiarySystemFill : .clear
+                config.cornerStyle = .capsule
+                button.configuration = config
+                button.accessibilityTraits = button.isSelected ? [.button, .selected] : .button
+            }
+            button.configuration = .plain()
+            button.addAction(UIAction { [weak self] _ in
+                guard let self, self.job == nil else { return }
+                self.selectedTab = tab
+                if tab != .pair { self.view.endEditing(true) }
+                self.switchDevicePage()
+                if tab == .pair { self.startDiscovery() }
+            }, for: .touchUpInside)
+            buttons.addArrangedSubview(button)
+            return button
+        }
+        surface.contentView.addSubview(buttons)
+        let width = surface.widthAnchor.constraint(equalToConstant: 336)
+        width.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            width,
+            buttons.leadingAnchor.constraint(equalTo: surface.contentView.leadingAnchor, constant: 5),
+            buttons.trailingAnchor.constraint(equalTo: surface.contentView.trailingAnchor, constant: -5),
+            buttons.topAnchor.constraint(equalTo: surface.contentView.topAnchor, constant: 5),
+            buttons.bottomAnchor.constraint(equalTo: surface.contentView.bottomAnchor, constant: -5)
+        ])
+        return surface
+    }
+
     @objc private func switchDevicePage() {
-        let pairingPage = pages.selectedSegmentIndex == 1
+        let pairingPage = selectedTab == .pair
         let hasSelection = selectedName != nil
         let manual = manualOptions?.isHidden == false
         let connected = verifiedAddress != nil && verifiedAddress == enteredAddress && canReceiveOrdinaryLibrary
         let canResume = resumeDeviceAddress != nil && resumeDeviceAddress == enteredAddress && verifiedPeerID != nil
-        pages.superview?.isHidden = hasSelection
-        pages.isHidden = hasSelection
-        deviceOptions?.isHidden = hasSelection
+        let showingSettings = selectedTab == .settings
+        let choosingDevice = pairingPage || !hasSelection
+        settingsCard?.isHidden = !showingSettings
+        for (index, button) in tabButtons.enumerated() { button.isSelected = index == selectedTab.rawValue }
+        deviceOptions?.isHidden = showingSettings || !choosingDevice
         pairingTools?.isHidden = !pairingPage
         if !pairingPage { manualOptions?.isHidden = true }
-        selectedDeviceCard?.isHidden = !hasSelection
+        selectedDeviceCard?.isHidden = showingSettings || choosingDevice
         selectedDevice.text = selectedName
-        pairingOptions?.isHidden = hasSelection || !pairingPage || !manual
+        pairingOptions?.isHidden = !pairingPage || !manual
         connectionOptions?.isHidden = true
-        syncOptions?.isHidden = !hasSelection || (!connected && !canResume)
-        start.isHidden = !hasSelection || (!connected && !canResume)
-        verifyArchives.isHidden = !connected
+        syncOptions?.isHidden = showingSettings || choosingDevice || (!connected && !canResume)
+        start.isHidden = showingSettings || choosingDevice || (!connected && !canResume)
+        verifyArchives.isEnabled = connected && job == nil
         start.configuration?.title = canResume ? "重新核对" : "核对并预估"
         refreshNearbyDevices()
     }
@@ -1242,6 +1338,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             try Task.checkCancellation()
             settings.remember(AppleAlbumSession.StoredPeer(peer, trusted: true))
             try session.save(settings)
+            self.selectedTab = .connect
             self.selectedName = Self.displayName(remote.name)
             self.verifiedPeerID = remote.id
             self.loadTrustedDevices()
@@ -1314,7 +1411,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             })
             self.verifiedAddress = nil
             self.loadTrustedDevices()
-            self.pages.selectedSegmentIndex = 0
+            self.selectedTab = .connect
             self.switchDevicePage()
             self.status.text = "已配对 \(peer.identity.name)。请在设备列表中选择它。"
         }

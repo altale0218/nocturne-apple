@@ -164,29 +164,39 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         show(selected, count: false)
     }
     private func styleChromeButton(_ button: UIButton, symbol: String) {
-        button.layer.cornerRadius = 24
-        button.backgroundColor = Self.chromeSurface
+        let material: UIVisualEffect
+        if #available(iOS 26, *) {
+            let glass = UIGlassEffect(style: .regular)
+            glass.tintColor = Self.chromeSurface
+            material = glass
+        } else {
+            material = UIBlurEffect(style: .systemMaterial)
+        }
+        let backdrop = UIVisualEffectView(effect: material)
+        backdrop.frame = button.bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdrop.isUserInteractionEnabled = false
+        backdrop.layer.cornerRadius = 24
+        backdrop.clipsToBounds = true
+        button.configuration = nil
+        button.backgroundColor = .clear
         button.tintColor = .label
-        let iconStyle = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
-        let icon = UIImage(systemName: symbol, withConfiguration: symbol == "heart" ? nil : iconStyle)?
-            .withRenderingMode(.alwaysTemplate)
-        if #available(iOS 15, *) {
-            var configuration = UIButton.Configuration.plain()
-            if #available(iOS 26, *) {
-                configuration = .glass()
-                configuration.baseBackgroundColor = Self.chromeSurface
-                button.backgroundColor = .clear
-            }
-            configuration.image = icon
-            configuration.baseForegroundColor = .label
-            configuration.cornerStyle = .capsule
-            button.configuration = configuration
-        } else { button.setImage(icon, for: .normal) }
+        button.adjustsImageWhenHighlighted = false
+        button.insertSubview(backdrop, at: 0)
+        setChromeSymbol(symbol, on: button)
         chrome.addSubview(button)
     }
 
+    private func setChromeSymbol(_ symbol: String, on button: UIButton) {
+        let weight: UIImage.SymbolWeight = symbol.hasPrefix("heart") ? .regular : .semibold
+        let style = UIImage.SymbolConfiguration(pointSize: 20, weight: weight)
+        button.setImage(UIImage(systemName: symbol, withConfiguration: style)?.withRenderingMode(.alwaysTemplate),
+                        for: .normal)
+        button.tintColor = .label
+    }
+
     private static let chromeSurface = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 0.1, alpha: 0.36) : UIColor(white: 1, alpha: 0.32)
+        traits.userInterfaceStyle == .dark ? UIColor(white: 0.16, alpha: 0.82) : UIColor(white: 0.97, alpha: 0.82)
     }
 
     override func viewDidLayoutSubviews() {
@@ -368,18 +378,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         let liked = record?.favorite == true
         guard displayedFavorite != liked else { return }
         displayedFavorite = liked
-        if #available(iOS 13, *) {
-            let icon = UIImage(systemName: liked ? "heart.fill" : "heart")?
-                .withRenderingMode(.alwaysTemplate)
-            if #available(iOS 15, *), var configuration = favorite.configuration {
-                configuration.image = icon
-                configuration.baseForegroundColor = liked ? .systemRed : .label
-                favorite.configuration = configuration
-            } else {
-                favorite.tintColor = liked ? .systemRed : .label
-                favorite.setImage(icon, for: .normal)
-            }
-        }
+        setChromeSymbol(liked ? "heart.fill" : "heart", on: favorite)
         favorite.accessibilityLabel = liked ? "取消收藏" : "收藏"
     }
     private func updatePlayIcon() {
