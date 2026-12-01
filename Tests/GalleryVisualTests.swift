@@ -115,12 +115,12 @@ final class GalleryVisualTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["更新源"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["检查更新"].firstMatch.exists)
         attach("tablet-update-rows")
-        if XCUIDevice.shared.orientation.isPortrait {
-            XCUIDevice.shared.orientation = .landscapeLeft
-            defer { XCUIDevice.shared.orientation = .portrait }
-            XCTAssertTrue(app.staticTexts["更新源"].firstMatch.waitForExistence(timeout: 10))
-            attach("tablet-update-landscape")
-        }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 20), .completed)
+        XCTAssertTrue(app.staticTexts["更新源"].firstMatch.waitForExistence(timeout: 10))
+        attach("tablet-update-landscape")
         app.terminate()
     }
 
