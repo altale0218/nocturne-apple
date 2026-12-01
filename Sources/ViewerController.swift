@@ -17,12 +17,18 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private var privateLiveObservation193: NSKeyValueObservation?
     private let stage = UIView()
     private let photoBackdrop = UIImageView()
+    private let statusContrast = CAGradientLayer()
     private let backdropQueue = DispatchQueue(label: "com.nocturne.viewer-backdrop", qos: .userInitiated)
     private var pendingBackdrop: DispatchWorkItem?
     private var backdropAssetID: String?
     private let zoom = UIScrollView(), media = UIView(), image = UIImageView(), precision = UIImageView(), playerLayer = AVPlayerLayer()
     private let chrome = UIView(), controls = UIView(), actions = UIStackView(), timeline = FineTimeline122(), facts = UILabel()
     private var strip: UICollectionView!, play: UIButton!, favorite: UIButton!
+    private var playbackRateObservation: NSKeyValueObservation?
+    private var frameRateTask: Task<Void, Never>?
+    private let playbackBudgetID = UUID()
+    private var displayedVideoSecond: Int?
+    private var chromeIcons: [UIButton: (symbol: String, imageView: UIImageView)] = [:]
     private var player: AVPlayer?, periodic: Any?, ending: NSObjectProtocol?, generator: AVAssetImageGenerator?
     private var request: PHImageRequestID = PHInvalidImageRequestID
     private var generation = 0, dragging = false, seekActive = false, pendingSeek: Double?, resumeAfterSeek = true
@@ -115,6 +121,11 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         pagePoster.isUserInteractionEnabled = false
         stage.addSubview(pagePoster)
         stage.addSubview(topFrost)
+        statusContrast.colors = [UIColor.black.withAlphaComponent(0.56).cgColor,
+                                 UIColor.black.withAlphaComponent(0.50).cgColor,
+                                 UIColor.clear.cgColor]
+        statusContrast.locations = [0, 0.63, 1]
+        stage.layer.addSublayer(statusContrast)
         styleChromeButton(back, symbol: "chevron.left")
         styleChromeButton(more, symbol: "ellipsis")
         stage.addSubview(chrome)
@@ -181,9 +192,13 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         backdrop.clipsToBounds = true
         button.configuration = nil
         button.backgroundColor = .clear
-        button.tintColor = .label
         button.adjustsImageWhenHighlighted = false
-        button.insertSubview(backdrop, at: 0)
+        let icon = UIImageView(frame: backdrop.contentView.bounds)
+        icon.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        icon.contentMode = .center
+        backdrop.contentView.addSubview(icon)
+        button.addSubview(backdrop)
+        chromeIcons[button] = (symbol, icon)
         setChromeSymbol(symbol, on: button)
         chrome.addSubview(button)
     }
@@ -191,9 +206,17 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private func setChromeSymbol(_ symbol: String, on button: UIButton) {
         let weight: UIImage.SymbolWeight = symbol.hasPrefix("heart") ? .regular : .semibold
         let style = UIImage.SymbolConfiguration(pointSize: 20, weight: weight)
-        button.setImage(UIImage(systemName: symbol, withConfiguration: style)?.withRenderingMode(.alwaysTemplate),
-                        for: .normal)
-        button.tintColor = .label
+        guard let icon = chromeIcons[button]?.imageView else { return }
+        chromeIcons[button] = (symbol, icon)
+        let ink: UIColor = traitCollection.userInterfaceStyle == .dark ? .white : UIColor(white: 0.08, alpha: 1)
+        icon.image = UIImage(systemName: symbol, withConfiguration: style)?.withTintColor(ink, renderingMode: .alwaysOriginal)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard isViewLoaded, traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        for (button, glyph) in Array(chromeIcons) { setChromeSymbol(glyph.symbol, on: button) }
+        photoBackdrop.alpha = traitCollection.userInterfaceStyle == .dark ? 0.46 : 0.74
     }
 
     private static let chromeSurface = UIColor { traits in
@@ -244,6 +267,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 12)
             applyBlurMask(to: topFrost, holdUntil: max(0, safe.top - 22))
         }
+        statusContrast.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top > 0 ? safe.top + 10 : 0)
         moreButton193?.frame = CGRect(x: width - 60, y: 8, width: 48, height: 48)
         favorite.frame = CGRect(x: width - 118, y: 8, width: 48, height: 48)
         liveButton199?.frame = CGRect(x: width - 176, y: 8, width: 48, height: 48)
@@ -302,19 +326,49 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                 let player = AVPlayer(playerItem: item)
                 player.isMuted = self.storage.state.settings.viewerMuted204 ?? false
                 self.player = player; self.playerLayer.player = player
-                self.frameRate = max(1, Double(item.asset.tracks(withMediaType: .video).first?.nominalFrameRate ?? 30))
+                self.frameRate = 30
+                self.displayedVideoSecond = nil
                 self.timeline.maximumValue = Float(asset.duration)
-                self.periodic = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
-                    guard let self = self, !self.dragging, !self.openingMore else { return }; self.timeline.value = Float(time.seconds); self.updateFacts(); self.updatePlayIcon()
+                let heavy = min(asset.pixelWidth, asset.pixelHeight) >= 2160
+                self.playbackRateObservation = player.observe(\.rate, options: [.initial, .new]) { [weak self] _, _ in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.generation == token, let player = self.player else { return }
+                        GalleryWorkBudget.setDemandingPlayback(self.playbackBudgetID, active: player.rate > 0 && (heavy || player.rate > 1))
+                        self.updatePlayIcon()
+                    }
+                }
+                self.periodic = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 8), queue: .main) { [weak self] time in
+                    guard let self, !self.dragging, !self.openingMore, !self.controls.isHidden,
+                          time.seconds.isFinite else { return }
+                    self.timeline.value = Float(time.seconds)
+                    let second = Int(time.seconds)
+                    if second != self.displayedVideoSecond {
+                        self.displayedVideoSecond = second
+                        self.updateFacts()
+                    }
                 }
                 self.ending = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in self?.updatePlayIcon() }
-                if !self.initialPreviewReady, self.storage.state.settings.openAtMarker122 ?? true, let mark = self.storage.state.records[id]?.mark {
-                    let target = GalleryRules122.quantize(mark - self.storage.state.settings.markerLead, duration: asset.duration, fps: self.frameRate)
-                    player.seek(to: CMTime(seconds: target, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-                        DispatchQueue.main.async { guard let self = self, self.generation == token else { return }; player.playImmediately(atRate: self.rate) }
+                let marker: Double? = !self.initialPreviewReady && (self.storage.state.settings.openAtMarker122 ?? true)
+                    ? self.storage.state.records[id]?.mark : nil
+                self.initialPreviewReady = false
+                self.updateMark()
+                if marker == nil { player.playImmediately(atRate: self.rate) }
+                self.frameRateTask = Task { [weak self, weak player] in
+                    var fps: Float = 0
+                    let tracks = try? await item.asset.loadTracks(withMediaType: .video)
+                    if let track = tracks?.first { fps = (try? await track.load(.nominalFrameRate)) ?? 0 }
+                    guard let self, let player, !Task.isCancelled, self.generation == token else { return }
+                    if fps.isFinite, fps > 0 { self.frameRate = Double(fps) }
+                    guard let marker, !self.dragging, !self.seekActive, player.currentTime() == .zero, player.rate == 0 else { return }
+                    let target = GalleryRules122.quantize(marker - self.storage.state.settings.markerLead, duration: asset.duration, fps: self.frameRate)
+                    player.seek(to: CMTime(seconds: target, preferredTimescale: 60000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
+                        DispatchQueue.main.async {
+                            guard let self, let player, finished, self.generation == token,
+                                  !self.dragging, UIApplication.shared.applicationState == .active else { return }
+                            player.playImmediately(atRate: self.rate)
+                        }
                     }
-                } else { player.playImmediately(atRate: self.rate) }
-                self.initialPreviewReady = false; self.updateMark()
+                }
             }
         } else if !reuseSharpImage {
             request = repository.fullImage(asset, size: photoRequestSize, screenOnly: true, allowNetwork: true) { [weak self] result in
@@ -882,6 +936,9 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         }
     }
     private func stopPlayer() {
+        frameRateTask?.cancel(); frameRateTask = nil
+        playbackRateObservation?.invalidate(); playbackRateObservation = nil
+        GalleryWorkBudget.setDemandingPlayback(playbackBudgetID, active: false)
         liveStop199?.cancel(); liveStop199 = nil
         liveStop199?.cancel()
         privateLiveObservation193?.invalidate(); privateLiveObservation193 = nil; privateLive193?.pause(); privateLive193 = nil; playerLayer.opacity = 1

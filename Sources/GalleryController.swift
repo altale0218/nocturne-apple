@@ -20,7 +20,16 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let button = NativeMoreButton(type: .system)
         button.setImage(UIImage(systemName: "ellipsis"), for: .normal)
         button.addTarget(self, action: #selector(chooseMode), for: .touchUpInside)
-        button.onOpeningChanged = { [weak self] opening in self?.openingMore = opening }
+        button.onOpeningChanged = { [weak self] opening in
+            guard let self else { return }
+            self.openingMore = opening
+            if opening {
+                self.previews.values.forEach { $0.pause() }
+            } else if self.galleryVisible {
+                for (id, player) in self.previews where !self.previewSeeking.contains(id) { player.play() }
+                self.updatePreviews()
+            }
+        }
         return button
     }()
     private var openingMore = false
@@ -555,7 +564,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.previewScheduled = false; self?.updatePreviews() }
     }
     private func updatePreviews() {
-        guard isViewLoaded, galleryVisible, !draggingRail193 else { return }
+        guard isViewLoaded, galleryVisible, !draggingRail193, !openingMore else { return }
         let prefs = storage.state.settings
         var maximum = min(ProcessInfo.processInfo.activeProcessorCount <= 2 ? 2 : 16, max(1, prefs.maximumPreviews))
         if ProcessInfo.processInfo.isLowPowerModeEnabled { maximum = min(maximum, 2) }
@@ -578,7 +587,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             guard wanted.contains(id), previews[id] == nil, requesting.insert(id).inserted else { continue }
             repository.video(asset) { [weak self] item in
                 guard let self = self else { return }; self.requesting.remove(id)
-                guard let item = item, self.collection.indexPathsForVisibleItems.contains(path), self.wantedPreviewIDs.contains(id), self.galleryVisible, self.shown.indices.contains(path.item), self.shown[path.item].localIdentifier == id else { return }
+                guard let item = item, !self.openingMore, self.collection.indexPathsForVisibleItems.contains(path), self.wantedPreviewIDs.contains(id), self.galleryVisible, self.shown.indices.contains(path.item), self.shown[path.item].localIdentifier == id else { return }
                 let player = AVPlayer(playerItem: item); item.preferredForwardBufferDuration = 0.6; player.isMuted = true; player.actionAtItemEnd = .none; self.previews[id] = player; self.cycleStarted[id] = CACurrentMediaTime()
                 if let cell = self.collection.cellForItem(at: path) as? MediaCell, cell.represented == id {
                     self.bind(cell, player: player, id: id)
@@ -587,7 +596,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                 if self.storage.state.settings.markerPreview122 == true, let mark = self.storage.state.records[id]?.mark {
                     let start = max(0, mark - self.storage.state.settings.markerLead)
                     player.seek(to: CMTime(seconds: start, preferredTimescale: 60000)) { [weak self] _ in
-                        DispatchQueue.main.async { if self?.galleryVisible == true { player.play() } }
+                        DispatchQueue.main.async { if self?.galleryVisible == true && self?.openingMore == false { player.play() } }
                     }
                 } else { player.play() }
             }
@@ -631,7 +640,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                     cycleStarted[id] = now
                     let mark = storage.state.records[id]!.mark!, target = max(0, mark - p.markerLead)
                     player.seek(to: CMTime(seconds: target, preferredTimescale: 60000)) { [weak self] _ in
-                        DispatchQueue.main.async { guard let self = self else { return }; self.previewSeeking.remove(id); if self.galleryVisible { player.play() } }
+                        DispatchQueue.main.async { guard let self = self else { return }; self.previewSeeking.remove(id); if self.galleryVisible && !self.openingMore { player.play() } }
                     }
                 }
             }
@@ -643,7 +652,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                 if filter == "star" { values.append("#\(path.item + 1)") }
                 if p.showDuration { values.append(time(previews[id]?.currentTime().seconds ?? 0) + " / " + time(asset.duration)) }
                 if p.showViews { values.append("\(storage.state.records[id]?.views ?? 0)×") }
-                cell.facts.text = values.joined(separator: " · "); cell.setNeedsLayout()
+                let facts = values.joined(separator: " · ")
+                if cell.facts.text != facts { cell.facts.text = facts; cell.setNeedsLayout() }
             }
         }
 
@@ -922,16 +932,16 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let settings = UIButton(type: .system)
         settings.translatesAutoresizingMaskIntoConstraints = false
         settings.tag = sidebarRows193.count - 1
-        settings.tintColor = Theme.text(dark)
+        settings.tintColor = .label
         settings.accessibilityLabel = Strings.settings
-        settings.backgroundColor = Theme.text(dark).withAlphaComponent(0.09)
+        settings.backgroundColor = UIColor { UIColor.label.resolvedColor(with: $0).withAlphaComponent(0.09) }
         settings.layer.cornerRadius = 24
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
             var style = UIButton.Configuration.glass()
             style.image = UIImage(systemName: "gearshape")
             style.cornerStyle = .capsule
-            style.baseForegroundColor = Theme.text(dark)
+            style.baseForegroundColor = .label
             settings.configuration = style
             settings.backgroundColor = .clear
         }
@@ -984,11 +994,11 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             let icon = UIImageView()
             if #available(iOS 13, *) { icon.image = UIImage(systemName: row.1) }
             icon.contentMode = .center
-            icon.tintColor = Theme.text(dark)
+            icon.tintColor = .label
             icon.widthAnchor.constraint(equalToConstant: 28).isActive = true
             let label = UILabel()
             label.text = row.0
-            label.textColor = Theme.text(dark)
+            label.textColor = .label
             label.font = .preferredFont(forTextStyle: .body)
             label.adjustsFontForContentSizeCategory = true
             label.adjustsFontSizeToFitWidth = true
@@ -1008,7 +1018,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             button.layer.cornerRadius = 12
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
             if index < pages.count && pages[index].0 == filter {
-                button.backgroundColor = Theme.text(dark).withAlphaComponent(0.07)
+                button.backgroundColor = UIColor { UIColor.label.resolvedColor(with: $0).withAlphaComponent(0.07) }
                 button.accessibilityTraits.insert(.selected)
             }
             button.addTarget(self, action: #selector(selectSidebar193(_:)), for: .touchUpInside)
@@ -1079,6 +1089,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
 
     private func presentSubpage(_ navigation: GallerySubpageNavigation) {
         guard presentedViewController == nil else { return }
+        navigation.overrideUserInterfaceStyle = overrideUserInterfaceStyle
         navigation.slide.reduceMotion = storage.state.settings.reducedMotion
         navigation.view.tintColor = Theme.accent(storage.state.settings.accentHex)
         if let overlay = sidebar193 {
@@ -1421,6 +1432,8 @@ private final class GalleryHeaderChrome: UIView {
 /// Owns the full-screen background while the page slides over the gallery.
 private final class GallerySubpageNavigation: UINavigationController {
     let slide = GalleryPageSlide()
+    override var childForStatusBarStyle: UIViewController? { topViewController }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
@@ -1434,6 +1447,7 @@ private final class GallerySubpageNavigation: UINavigationController {
     override init(rootViewController: UIViewController) {
         super.init(rootViewController: rootViewController)
         slide.configure(self)
+        modalPresentationCapturesStatusBarAppearance = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

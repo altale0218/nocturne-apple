@@ -472,6 +472,13 @@ final class PhotoRepository: NSObject, PHPhotoLibraryChangeObserver {
 enum GalleryWorkBudget {
     private static let lock = NSLock()
     private static var busyUntil: TimeInterval = 0
+    private static var demandingPlayback: Set<UUID> = []
+
+    static func setDemandingPlayback(_ id: UUID, active: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if active { demandingPlayback.insert(id) } else { demandingPlayback.remove(id) }
+    }
 
     static func prioritizeInteraction(for seconds: TimeInterval = 0.8) {
         lock.lock()
@@ -482,7 +489,7 @@ enum GalleryWorkBudget {
     static var isBusy: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return ProcessInfo.processInfo.systemUptime < busyUntil
+        return !demandingPlayback.isEmpty || ProcessInfo.processInfo.systemUptime < busyUntil
     }
 
     static func waitForAnalysisWindow() async throws {

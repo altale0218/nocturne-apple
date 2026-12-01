@@ -815,8 +815,6 @@ private enum AppleUpdateNetwork {
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { ["当前版本","云端更新","更新日志"][section] }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-        cell.textLabel?.numberOfLines = 0
-        cell.detailTextLabel?.numberOfLines = 0
         var title = "", symbol = "", subtitle: String?
         var interactive = true
         switch (indexPath.section, indexPath.row) {
@@ -839,13 +837,37 @@ private enum AppleUpdateNetwork {
         case (2,0): title = "当前版本日志"; symbol = "doc.text"
         default: title = "历史版本日志"; symbol = "clock.arrow.circlepath"
         }
-        var content = UIListContentConfiguration.subtitleCell()
-        content.text = title
-        content.secondaryText = subtitle
-        content.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .medium))
-        content.imageProperties.tintColor = view.tintColor
-        content.imageProperties.reservedLayoutSize = CGSize(width: 30, height: 25)
-        cell.contentConfiguration = content
+        let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .medium))
+            ?? UIImage(systemName: "circle")
+        let icon = UIImageView(image: image?.withRenderingMode(.alwaysTemplate))
+        icon.tintColor = .label
+        icon.contentMode = .center
+        icon.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        let labels = UIStackView()
+        labels.axis = .vertical
+        labels.spacing = 2
+        for (value, style) in [(title as String?, UIFont.TextStyle.body), (subtitle, .footnote)] {
+            guard let value else { continue }
+            let label = UILabel()
+            label.text = value
+            label.font = .preferredFont(forTextStyle: style)
+            label.adjustsFontForContentSizeCategory = true
+            label.textColor = style == .body ? .label : .secondaryLabel
+            label.numberOfLines = 0
+            labels.addArrangedSubview(label)
+        }
+        let row = UIStackView(arrangedSubviews: [icon, labels])
+        row.alignment = .center
+        row.spacing = 10
+        row.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.addSubview(row)
+        let margins = cell.contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+            row.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 10),
+            row.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -10)
+        ])
         if interactive { cell.accessoryType = .disclosureIndicator } else { cell.selectionStyle = .none }
         return cell
     }

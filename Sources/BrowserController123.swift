@@ -38,6 +38,25 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     private var language = Strings.language
     private func text(_ zh: String, _ en: String, _ ja: String, _ tw: String) -> String { language == "en" ? en : language == "ja" ? ja : language == "zh-Hant" ? tw : zh }
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            refreshStatusFrost()
+        }
+    }
+
+    private func refreshStatusFrost() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        statusFrost.effect = UIBlurEffect(style: dark ? .systemMaterialDark : .systemMaterialLight)
+        statusFrost.contentView.backgroundColor = (dark ? UIColor.black : UIColor.white).withAlphaComponent(0.22)
+        navigationController?.setNeedsStatusBarAppearanceUpdate()
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad(); view.backgroundColor = .systemBackground
         let savedEngine = UserDefaults.standard.string(forKey: "browser.search193") ?? "google"
@@ -56,7 +75,7 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
         address.directionalLayoutMargins = .init(top: 0, leading: 5, bottom: 0, trailing: 13)
         menuButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         var menuAppearance = UIButton.Configuration.plain()
-        menuAppearance.image = menuButton.image(for: .normal)
+        menuAppearance.image = UIImage(systemName: "line.3.horizontal", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .medium))
         menuAppearance.baseForegroundColor = .label
         menuAppearance.cornerStyle = .capsule
         menuAppearance.contentInsets = .zero
@@ -102,6 +121,7 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
         statusFrost.isUserInteractionEnabled = false
         statusFrost.accessibilityElementsHidden = true
         statusFrost.isHidden = true
+        refreshStatusFrost()
         for item in [host, statusFrost, progress, bar] { view.addSubview(item) }
         for item in [host, progress, bar, homeScroll, home] { item.translatesAutoresizingMaskIntoConstraints = false }
         let safe = view.safeAreaLayoutGuide

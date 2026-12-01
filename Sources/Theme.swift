@@ -147,10 +147,16 @@ func applyBlurMask(to effect: UIVisualEffectView, holdUntil: CGFloat) {
 final class NativeMoreButton: UIButton {
     var onOpeningChanged: ((Bool) -> Void)?
 
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        GalleryWorkBudget.prioritizeInteraction()
+        return super.beginTracking(touch, with: event)
+    }
+
     override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                          willDisplayMenuFor configuration: UIContextMenuConfiguration,
                                          animator: UIContextMenuInteractionAnimating?) {
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+        GalleryWorkBudget.prioritizeInteraction()
         guard let animator else { return }
         onOpeningChanged?(true)
         animator.addCompletion { [weak self] in self?.onOpeningChanged?(false) }
