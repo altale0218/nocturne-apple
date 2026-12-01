@@ -1268,7 +1268,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         let accent = Theme.accent(storage.state.settings.accentHex)
         syncTabs.selectedSegmentTintColor = accent.withAlphaComponent(0.16)
         for tab in SyncTab.allCases {
-            syncTabs.insertSegment(with: tab.title, at: tab.rawValue, animated: false)
+            syncTabs.insertSegment(withTitle: tab.title, at: tab.rawValue, animated: false)
         }
         syncTabs.addTarget(self, action: #selector(syncTabChanged), for: .valueChanged)
         surface.contentView.addSubview(syncTabs)
