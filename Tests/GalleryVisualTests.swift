@@ -74,9 +74,13 @@ final class GalleryVisualTests: XCTestCase {
         XCTAssertTrue(tabs.isHittable)
         tabs.tap()
         XCTAssertTrue(app.navigationBars["browser-tab-sheet"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.buttons["browser-add-tab"].isHittable)
+        let addTab = app.buttons["browser-add-tab"]
+        XCTAssertTrue(addTab.isHittable)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["browser-no-open-tabs"].firstMatch.isHittable)
         attach("browser-tab-sheet")
+        addTab.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
 
         app.terminate()
         launchGallery(app)

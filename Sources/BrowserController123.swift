@@ -451,14 +451,19 @@ private final class BrowserWindowsController: UITableViewController {
 
     private func refreshAddButton() {
         navigationItem.rightBarButtonItem?.isEnabled = pages.count < 4
-        if pages.isEmpty {
-            var empty = UIContentUnavailableConfiguration.empty()
-            empty.image = UIImage(systemName: "square.on.square")
-            empty.text = Strings.text("没有打开的标签页", "No Open Tabs", "開いているタブがありません", "沒有開啟的分頁")
-            contentUnavailableConfiguration = empty
-        } else {
-            contentUnavailableConfiguration = nil
+        guard pages.isEmpty else {
+            tableView.backgroundView = nil
+            return
         }
+        var empty = UIContentUnavailableConfiguration.empty()
+        empty.image = UIImage(systemName: "square.on.square")
+        let title = Strings.text("没有打开的标签页", "No Open Tabs", "開いているタブがありません", "沒有開啟的分頁")
+        empty.text = title
+        let emptyView = UIContentUnavailableView(configuration: empty)
+        emptyView.isAccessibilityElement = true
+        emptyView.accessibilityLabel = title
+        emptyView.accessibilityIdentifier = "browser-no-open-tabs"
+        tableView.backgroundView = emptyView
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { pages.count }
