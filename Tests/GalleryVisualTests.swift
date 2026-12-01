@@ -100,6 +100,22 @@ final class GalleryVisualTests: XCTestCase {
     }
 
     @MainActor
+    func testTabletUpdateRows() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        launchGallery(app)
+        app.buttons["导航菜单"].firstMatch.tap()
+        let update = app.buttons["软件更新"].firstMatch
+        XCTAssertTrue(update.waitForExistence(timeout: 10))
+        update.tap()
+        XCTAssertTrue(app.staticTexts["接收测试版更新"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["更新源"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["检查更新"].firstMatch.exists)
+        attach("tablet-update-rows")
+        app.terminate()
+    }
+
+    @MainActor
     private func launchGallery(_ app: XCUIApplication) {
         app.launch()
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"].firstMatch
