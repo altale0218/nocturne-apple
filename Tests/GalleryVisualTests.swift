@@ -103,6 +103,44 @@ final class GalleryVisualTests: XCTestCase {
     }
 
     @MainActor
+    func testTabletFrostAndSettingsLanguage() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        launchGallery(app)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.frame.width > app.frame.height }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 20), .completed)
+
+        let gallery = app.collectionViews.firstMatch
+        gallery.swipeUp(velocity: .slow)
+        attach("ipad-gallery-status-frost")
+        let photo = gallery.cells.firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 15))
+        photo.tap()
+        let back = app.buttons["返回图库"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 15))
+        attach("ipad-viewer-status-frost")
+        back.tap()
+
+        openSettings(in: app)
+        let steps = [("语言", "英语", "Language", "Follow system"),
+                     ("Language", "Japanese", "言語", "システムに従う"),
+                     ("言語", "繁体字中国語", "語言", "跟隨系統"),
+                     ("語言", "簡體中文", "语言", "跟随系统")]
+        for (label, choice, updated, appearance) in steps {
+            let row = app.staticTexts[label].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            row.tap()
+            let option = app.alerts.buttons[choice].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 10))
+            option.tap()
+            XCTAssertTrue(app.staticTexts[updated].firstMatch.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts[appearance].firstMatch.exists)
+        }
+    }
+
+    @MainActor
     func testTabletUpdateRows() {
         continueAfterFailure = false
         let app = XCUIApplication()

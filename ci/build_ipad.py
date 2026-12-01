@@ -130,12 +130,15 @@ def capture_gallery(family, simulator, app, test_build, env):
     update_only = '-tablet-update-' in os.environ.get('GITHUB_REF_NAME', '')
     if update_only:
         selected = ['-only-testing:GalleryVisualTests/GalleryVisualTests/testTabletUpdateRows']
+    tablet_settings = '-tablet-settings-' in os.environ.get('GITHUB_REF_NAME', '')
+    if tablet_settings:
+        selected = ['-only-testing:GalleryVisualTests/GalleryVisualTests/testTabletFrostAndSettingsLanguage']
 
     run(test_build + selected + ['-destination', 'platform=iOS Simulator,id=' + udid,
                       '-parallel-testing-enabled', 'NO', '-destination-timeout', '120',
                       '-resultBundlePath', str(OUT / 'gallery-authorization.xcresult'),
                       'test-without-building'], 'gallery-auth-ui.log', env, 600)
-    if smoke:
+    if smoke or tablet_settings:
         return
     run(prefix + ['launch', udid, app_id], 'gallery-launch.log', env, 40)
     for appearance in ('light', 'dark'):
