@@ -24,9 +24,10 @@ enum WebPolicy123 {
 final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigationDelegate, WKUIDelegate {
     private let bar = UIStackView(), field = UITextField(), host = UIView(), progress = UIProgressView()
     private let home = UIStackView(), homeScroll = UIScrollView(), note = UILabel()
+    private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
     private lazy var backButton = button("chevron.left", text("返回", "Back", "戻る", "返回"), #selector(back))
     private lazy var windowsButton = button("square.on.square", text("标签页", "Tabs", "タブ", "分頁"), #selector(showWindows))
-    private lazy var menuButton = button("ellipsis", text("网页菜单", "Page menu", "ページメニュー", "網頁選單"), nil)
+    private lazy var menuButton = button("line.3.horizontal", text("网页菜单", "Page menu", "ページメニュー", "網頁選單"), nil)
     private let store = WKWebsiteDataStore.nonPersistent()
     private var pages: [WKWebView] = [], current: WKWebView?
     private var observation: NSKeyValueObservation?
@@ -54,6 +55,15 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
         address.isLayoutMarginsRelativeArrangement = true
         address.directionalLayoutMargins = .init(top: 0, leading: 5, bottom: 0, trailing: 13)
         menuButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        var menuAppearance = UIButton.Configuration.plain()
+        menuAppearance.image = menuButton.image(for: .normal)
+        menuAppearance.baseForegroundColor = .label
+        menuAppearance.cornerStyle = .capsule
+        menuAppearance.contentInsets = .zero
+        menuButton.configuration = menuAppearance
+        menuButton.layer.cornerRadius = 22
+        menuButton.layer.cornerCurve = .continuous
+        menuButton.clipsToBounds = true
         menuButton.showsMenuAsPrimaryAction = true
         field.placeholder = text("搜索或输入网址", "Search or enter address", "検索またはアドレス入力", "搜尋或輸入網址")
         field.accessibilityIdentifier = "browser-address"
@@ -89,9 +99,15 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
         favorites.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true; home.addArrangedSubview(favorites)
         homeScroll.addSubview(home)
         host.addSubview(homeScroll)
-        for item in [host, progress, bar] { view.addSubview(item) }
+        statusFrost.isUserInteractionEnabled = false
+        statusFrost.accessibilityElementsHidden = true
+        statusFrost.isHidden = true
+        for item in [host, statusFrost, progress, bar] { view.addSubview(item) }
         for item in [host, progress, bar, homeScroll, home] { item.translatesAutoresizingMaskIntoConstraints = false }
         let safe = view.safeAreaLayoutGuide
+        view.keyboardLayoutGuide.usesBottomSafeArea = false
+        let dock = bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8)
+        dock.priority = .init(999)
         let centeredHome = home.centerYAnchor.constraint(equalTo: homeScroll.frameLayoutGuide.centerYAnchor)
         centeredHome.priority = .defaultHigh
         let barWidth = bar.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -28)
@@ -99,20 +115,21 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
         NSLayoutConstraint.activate([
             host.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             host.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            host.topAnchor.constraint(equalTo: safe.topAnchor),
+            host.topAnchor.constraint(equalTo: view.topAnchor),
             host.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             bar.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             bar.widthAnchor.constraint(lessThanOrEqualToConstant: 650),
             barWidth,
             bar.heightAnchor.constraint(equalToConstant: 50),
-            bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
+            bar.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -8),
+            dock,
             progress.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             progress.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
             progress.topAnchor.constraint(equalTo: safe.topAnchor),
             progress.heightAnchor.constraint(equalToConstant: 2),
             homeScroll.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             homeScroll.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-            homeScroll.topAnchor.constraint(equalTo: host.topAnchor),
+            homeScroll.topAnchor.constraint(equalTo: safe.topAnchor),
             homeScroll.bottomAnchor.constraint(equalTo: bar.topAnchor),
             home.centerXAnchor.constraint(equalTo: homeScroll.frameLayoutGuide.centerXAnchor),
             home.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
@@ -131,20 +148,23 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        current?.frame = host.bounds
-        if let scroll = current?.scrollView, scroll.contentInset.bottom != 66 {
-            scroll.contentInset.bottom = 66
-            scroll.verticalScrollIndicatorInsets.bottom = 66
+        let safe = view.safeAreaInsets
+        statusFrost.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: safe.top + 18)
+        applyBlurMask(to: statusFrost, holdUntil: max(0, safe.top - 10))
+        guard let current else { return }
+        current.frame = host.bounds
+        let scroll = current.scrollView
+        let inset = max(0, host.frame.maxY - bar.frame.minY + 8)
+        let automatic = scroll.adjustedContentInset.bottom - scroll.contentInset.bottom
+        let extra = max(0, inset - automatic)
+        if abs(scroll.contentInset.bottom - extra) > 0.5 {
+            scroll.contentInset.bottom = extra
+            scroll.verticalScrollIndicatorInsets.bottom = extra
         }
     }
 
     private func glass(_ content: UIView) -> UIVisualEffectView {
-        let effect: UIVisualEffect
-        if #available(iOS 26, *) { effect = UIGlassEffect(style: .regular) }
-        else { effect = UIBlurEffect(style: .systemMaterial) }
-        let surface = UIVisualEffectView(effect: effect)
-        surface.layer.cornerRadius = 25
-        surface.clipsToBounds = true
+        let surface = NativeGlass193()
         content.translatesAutoresizingMaskIntoConstraints = false
         surface.contentView.addSubview(content)
         NSLayoutConstraint.activate([
@@ -171,6 +191,7 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
         let page = WKWebView(frame: host.bounds, configuration: config); page.navigationDelegate = self; page.uiDelegate = self; page.isInspectable = false; page.allowsBackForwardNavigationGestures = true
         page.isFindInteractionEnabled = true
         page.scrollView.keyboardDismissMode = .interactive
+        page.scrollView.contentInsetAdjustmentBehavior = .always
         pages.append(page); select(page); return page
     }
     private func select(_ page: WKWebView) {
@@ -182,6 +203,8 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
         current = page
         pendingAddress = nil
         homeScroll.isHidden = true
+        statusFrost.isHidden = false
+        view.setNeedsLayout()
         page.frame = host.bounds
         host.addSubview(page)
         previousProgress = 0
@@ -275,6 +298,7 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
         observation = nil
         progress.isHidden = true
         homeScroll.isHidden = false
+        statusFrost.isHidden = true
         field.text = ""
         refreshTabs()
     }

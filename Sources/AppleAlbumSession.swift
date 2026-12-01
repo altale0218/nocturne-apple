@@ -535,7 +535,7 @@ private struct AppleAlbumSession {
     }
 }
 
-final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegate, NetServiceDelegate {
+final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegate, NetServiceDelegate, UITabBarDelegate {
     private let nearbyDevices = UIStackView()
     private var deviceBrowser: NetServiceBrowser?
     private var discoveryDeadline: DispatchWorkItem?
@@ -570,7 +570,13 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
     }
     private var selectedTab = SyncTab.connect
-    private var tabButtons: [UIButton] = []
+    private let syncTabs = UITabBar()
+    private var autoDiscovery: Bool {
+        UserDefaults.standard.object(forKey: "albumSync.autoDiscovery") as? Bool ?? true
+    }
+    private var keepAwake: Bool {
+        UserDefaults.standard.object(forKey: "albumSync.keepAwake") as? Bool ?? true
+    }
     private var renderedDevices: [String]?
     private var settingsCard: UIView?
     private var connectionOptions: UIView?
@@ -676,7 +682,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 guard let self, self.localNetworkAvailable != available else { return }
                 self.localNetworkAvailable = available
                 self.localNetworkWarning.isHidden = available
-                if available { self.startDiscovery() }
+                if available { self.startAutomaticDiscovery() }
                 else { self.stopDiscovery() }
             }
         }
@@ -719,7 +725,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(invalidateConnection),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(startDiscovery),
+        NotificationCenter.default.addObserver(self, selector: #selector(startAutomaticDiscovery),
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
         verifyArchives.configuration = Self.action(title: "核验 Android 原件备份", symbol: "checkmark.shield")
         verifyArchives.addTarget(self, action: #selector(checkAndroidArchives), for: .touchUpInside)
@@ -741,7 +747,14 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         settingsHelp.addTarget(self, action: #selector(showConnectionHelp), for: .touchUpInside)
         let archiveHint = Self.label("核验原件备份前，请在「连接设备」中连接 Android。", style: .footnote)
         archiveHint.textColor = .secondaryLabel
-        var settingsFields: [UIView] = [settingsHelp, archiveHint, verifyArchives]
+        let discover = settingsSwitch("自动搜索附近设备", isOn: autoDiscovery) { [weak self] enabled in
+            UserDefaults.standard.set(enabled, forKey: "albumSync.autoDiscovery")
+            if enabled { self?.startDiscovery() } else { self?.stopDiscovery() }
+        }
+        let awake = settingsSwitch("同步时保持屏幕常亮", isOn: keepAwake) { enabled in
+            UserDefaults.standard.set(enabled, forKey: "albumSync.keepAwake")
+        }
+        var settingsFields: [UIView] = [discover, awake, settingsHelp, archiveHint, verifyArchives]
         if #available(iOS 16.2, *), NocturneTaskActivity.shipped {
             let activity = UISwitch()
             activity.isOn = NocturneTaskActivity.wants(.sync)
@@ -772,7 +785,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             footer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 18),
             footer.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -18),
             footer.widthAnchor.constraint(lessThanOrEqualToConstant: 400),
-            footer.heightAnchor.constraint(equalToConstant: 64),
+            footer.heightAnchor.constraint(equalToConstant: 52),
             scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
             stack.centerXAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerXAnchor),
             stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 18),
@@ -985,7 +998,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         visibleForDiscovery = true
-        startDiscovery()
+        startAutomaticDiscovery()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -994,7 +1007,11 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         stopDiscovery()
     }
 
-    @objc private func startDiscovery() {
+    @objc private func startAutomaticDiscovery() {
+        if autoDiscovery { startDiscovery() }
+    }
+
+    private func startDiscovery() {
         guard visibleForDiscovery, UIApplication.shared.applicationState == .active,
               deviceBrowser == nil, localNetworkAvailable != false, storage.isUnlocked193, !storage.envelope.privateMode else { return }
         let browser = NetServiceBrowser()
@@ -1161,8 +1178,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
 
     private func setBusy(_ running: Bool) {
         nearbyDevices.isUserInteractionEnabled = !running
-        let controls: [UIControl] = [address, pairing, connectDevice, start, searchDevices, verifyArchives] + tabButtons
+        let controls: [UIControl] = [address, pairing, connectDevice, start, searchDevices, verifyArchives]
         controls.forEach { $0.isEnabled = !running }
+        syncTabs.items?.forEach { $0.isEnabled = !running }
         chooseAnother.isEnabled = !running
         navigationController?.isModalInPresentation = running
         navigationItem.leftBarButtonItem = running
@@ -1220,62 +1238,56 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         switchDevicePage()
     }
 
+    private func settingsSwitch(_ title: String, isOn: Bool, changed: @escaping (Bool) -> Void) -> UIView {
+        let toggle = UISwitch()
+        toggle.isOn = isOn
+        toggle.accessibilityLabel = title
+        toggle.addAction(UIAction { [weak toggle] _ in
+            if let toggle { changed(toggle.isOn) }
+        }, for: .valueChanged)
+        let label = Self.label(title, style: .body)
+        label.accessibilityElementsHidden = true
+        let row = UIStackView(arrangedSubviews: [label, toggle])
+        row.alignment = .center
+        row.spacing = 12
+        return row
+    }
+
     private func makeSyncTabBar() -> UIView {
-        let effect: UIVisualEffect
-        if #available(iOS 26, *) { effect = UIGlassEffect(style: .regular) }
-        else { effect = UIBlurEffect(style: .systemMaterial) }
-        let surface = UIVisualEffectView(effect: effect)
-        surface.layer.cornerRadius = 32
-        surface.clipsToBounds = true
+        let surface = NativeGlass193()
         surface.translatesAutoresizingMaskIntoConstraints = false
-        let buttons = UIStackView()
-        buttons.distribution = .fillEqually
-        buttons.spacing = 3
-        buttons.translatesAutoresizingMaskIntoConstraints = false
-        let accent = Theme.accent(storage.state.settings.accentHex)
-        tabButtons = SyncTab.allCases.map { tab in
-            let button = UIButton(type: .system)
-            button.accessibilityIdentifier = "album-sync-tab-\(tab.rawValue)"
-            button.configurationUpdateHandler = { button in
-                var config = UIButton.Configuration.plain()
-                config.title = tab.title
-                config.image = UIImage(systemName: tab.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold))
-                config.imagePlacement = .top
-                config.imagePadding = 3
-                config.contentInsets = .init(top: 4, leading: 9, bottom: 4, trailing: 9)
-                config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-                    var result = attributes
-                    result.font = .preferredFont(forTextStyle: .caption1)
-                    return result
-                }
-                config.baseForegroundColor = button.isSelected ? accent : .label
-                config.background.backgroundColor = button.isSelected ? .tertiarySystemFill : .clear
-                config.cornerStyle = .capsule
-                button.configuration = config
-                button.accessibilityTraits = button.isSelected ? [.button, .selected] : .button
-            }
-            button.configuration = .plain()
-            button.addAction(UIAction { [weak self] _ in
-                guard let self, self.job == nil else { return }
-                self.selectedTab = tab
-                if tab != .pair { self.view.endEditing(true) }
-                self.switchDevicePage()
-                if tab == .pair { self.startDiscovery() }
-            }, for: .touchUpInside)
-            buttons.addArrangedSubview(button)
-            return button
+        syncTabs.translatesAutoresizingMaskIntoConstraints = false
+        syncTabs.delegate = self
+        syncTabs.itemPositioning = .fill
+        syncTabs.tintColor = Theme.accent(storage.state.settings.accentHex)
+        let appearance = UITabBarAppearance()
+        appearance.configureWithTransparentBackground()
+        syncTabs.standardAppearance = appearance
+        syncTabs.scrollEdgeAppearance = appearance
+        syncTabs.items = SyncTab.allCases.map { tab in
+            let item = UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), tag: tab.rawValue)
+            item.accessibilityIdentifier = "album-sync-tab-\(tab.rawValue)"
+            return item
         }
-        surface.contentView.addSubview(buttons)
-        let width = surface.widthAnchor.constraint(equalToConstant: 336)
+        surface.contentView.addSubview(syncTabs)
+        let width = surface.widthAnchor.constraint(equalToConstant: 288)
         width.priority = .defaultHigh
         NSLayoutConstraint.activate([
             width,
-            buttons.leadingAnchor.constraint(equalTo: surface.contentView.leadingAnchor, constant: 5),
-            buttons.trailingAnchor.constraint(equalTo: surface.contentView.trailingAnchor, constant: -5),
-            buttons.topAnchor.constraint(equalTo: surface.contentView.topAnchor, constant: 5),
-            buttons.bottomAnchor.constraint(equalTo: surface.contentView.bottomAnchor, constant: -5)
+            syncTabs.leadingAnchor.constraint(equalTo: surface.contentView.leadingAnchor, constant: 4),
+            syncTabs.trailingAnchor.constraint(equalTo: surface.contentView.trailingAnchor, constant: -4),
+            syncTabs.topAnchor.constraint(equalTo: surface.contentView.topAnchor),
+            syncTabs.bottomAnchor.constraint(equalTo: surface.contentView.bottomAnchor)
         ])
         return surface
+    }
+
+    func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+        guard let tab = SyncTab(rawValue: item.tag), selectedTab != tab, job == nil else { return }
+        selectedTab = tab
+        if tab != .pair { view.endEditing(true) }
+        switchDevicePage()
+        if tab == .pair { startAutomaticDiscovery() }
     }
 
     @objc private func switchDevicePage() {
@@ -1287,7 +1299,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         let showingSettings = selectedTab == .settings
         let choosingDevice = pairingPage || !hasSelection
         settingsCard?.isHidden = !showingSettings
-        for (index, button) in tabButtons.enumerated() { button.isSelected = index == selectedTab.rawValue }
+        if syncTabs.selectedItem?.tag != selectedTab.rawValue {
+            syncTabs.selectedItem = syncTabs.items?.first { $0.tag == selectedTab.rawValue }
+        }
         deviceOptions?.isHidden = showingSettings || !choosingDevice
         pairingTools?.isHidden = !pairingPage
         if !pairingPage { manualOptions?.isHidden = true }
@@ -1678,8 +1692,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
     }
 
-    private func task(keepsScreenAwake: Bool = false, _ action: @escaping () async throws -> Void) {
+    private func task(keepsScreenAwake requestedWake: Bool = false, _ action: @escaping () async throws -> Void) {
         guard job == nil else { return }
+        let keepsScreenAwake = requestedWake && keepAwake
         setBusy(true)
         if keepsScreenAwake {
             if Self.wakeLeases == 0 { Self.previousIdleTimer = UIApplication.shared.isIdleTimerDisabled }

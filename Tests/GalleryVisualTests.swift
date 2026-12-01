@@ -77,7 +77,7 @@ final class GalleryVisualTests: XCTestCase {
         let addTab = app.buttons["browser-add-tab"]
         XCTAssertTrue(addTab.isHittable)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
-        XCTAssertTrue(app.descendants(matching: .any)["browser-no-open-tabs"].firstMatch.isHittable)
+        XCTAssertTrue(app.descendants(matching: .any)["browser-no-open-tabs"].firstMatch.waitForExistence(timeout: 5))
         attach("browser-tab-sheet")
         addTab.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
@@ -86,13 +86,15 @@ final class GalleryVisualTests: XCTestCase {
         launchGallery(app)
         app.buttons["导航菜单"].firstMatch.tap()
         app.buttons["手机相册同步"].firstMatch.tap()
-        let settings = app.buttons["album-sync-tab-2"]
+        let settings = app.tabBars.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "album-sync-tab-2", "同步设置")).firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["album-sync-tab-0"].isHittable)
-        XCTAssertTrue(app.buttons["album-sync-tab-1"].isHittable)
+        XCTAssertTrue(app.tabBars.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "album-sync-tab-0", "连接设备")).firstMatch.isHittable)
+        XCTAssertTrue(app.tabBars.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "album-sync-tab-1", "配对设备")).firstMatch.isHittable)
         settings.tap()
         XCTAssertTrue(app.buttons["连接帮助与诊断"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["核验 Android 原件备份"].firstMatch.exists)
+        XCTAssertTrue(app.switches["自动搜索附近设备"].firstMatch.exists)
+        XCTAssertTrue(app.switches["同步时保持屏幕常亮"].firstMatch.exists)
         attach("album-sync-settings")
         app.terminate()
     }

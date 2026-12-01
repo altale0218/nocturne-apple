@@ -814,7 +814,7 @@ private enum AppleUpdateNetwork {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { [3, 3, 2][section] }
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { ["当前版本","云端更新","更新日志"][section] }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
         cell.textLabel?.numberOfLines = 0
         cell.detailTextLabel?.numberOfLines = 0
         var title = "", symbol = "", subtitle: String?
@@ -829,7 +829,7 @@ private enum AppleUpdateNetwork {
             let selected = AppleUpdateSource(rawValue: source)
             title = "更新源"; subtitle = selected?.label ?? "自动选择 · Cloudflare / Gitee / GitHub"; symbol = selected?.icon ?? "arrow.triangle.branch"; interactive = !downloading
         case (1,0):
-            title = status; interactive = false
+            title = status; symbol = "icloud"; interactive = false
             if spinning { let spinner = UIActivityIndicatorView(style: .medium); spinner.startAnimating(); cell.accessoryView = spinner }
         case (1,1): title = "检查更新"; symbol = "arrow.clockwise"; interactive = !downloading
         case (1,2):
@@ -839,9 +839,13 @@ private enum AppleUpdateNetwork {
         case (2,0): title = "当前版本日志"; symbol = "doc.text"
         default: title = "历史版本日志"; symbol = "clock.arrow.circlepath"
         }
-        cell.textLabel?.text = title
-        cell.detailTextLabel?.text = subtitle
-        cell.imageView?.image = UIImage(systemName: symbol)
+        var content = UIListContentConfiguration.subtitleCell()
+        content.text = title
+        content.secondaryText = subtitle
+        content.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .medium))
+        content.imageProperties.tintColor = view.tintColor
+        content.imageProperties.reservedLayoutSize = CGSize(width: 30, height: 25)
+        cell.contentConfiguration = content
         if interactive { cell.accessoryType = .disclosureIndicator } else { cell.selectionStyle = .none }
         return cell
     }
