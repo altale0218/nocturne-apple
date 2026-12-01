@@ -191,6 +191,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         backdrop.layer.cornerRadius = 24
         backdrop.clipsToBounds = true
         button.configuration = nil
+        button.setImage(nil, for: .normal)
+        button.setTitle(nil, for: .normal)
         button.backgroundColor = .clear
         button.adjustsImageWhenHighlighted = false
         let icon = UIImageView(frame: backdrop.contentView.bounds)
