@@ -57,6 +57,52 @@ final class GalleryVisualTests: XCTestCase {
     }
 
     @MainActor
+    func testBrowserWindowAndSyncSettings() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        launchGallery(app)
+
+        app.buttons["导航菜单"].firstMatch.tap()
+        app.buttons["浏览器"].firstMatch.tap()
+        let address = app.textFields["browser-address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 10))
+        address.tap()
+        address.typeText("example.com")
+        XCTAssertEqual(address.value as? String, "example.com")
+        attach("browser-address-editing")
+        let tabs = app.buttons["标签页"]
+        XCTAssertTrue(tabs.isHittable)
+        tabs.tap()
+        XCTAssertTrue(app.staticTexts["没有打开的标签页"].waitForExistence(timeout: 10))
+        attach("browser-tab-sheet")
+
+        app.terminate()
+        launchGallery(app)
+        app.buttons["导航菜单"].firstMatch.tap()
+        app.buttons["手机相册同步"].firstMatch.tap()
+        let settings = app.buttons["album-sync-tab-2"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["album-sync-tab-0"].isHittable)
+        XCTAssertTrue(app.buttons["album-sync-tab-1"].isHittable)
+        settings.tap()
+        XCTAssertTrue(app.buttons["连接帮助与诊断"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["核验 Android 原件备份"].firstMatch.exists)
+        attach("album-sync-settings")
+        app.terminate()
+    }
+
+    @MainActor
+    private func launchGallery(_ app: XCUIApplication) {
+        app.launch()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"].firstMatch
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 30))
+        let release = app.alerts.buttons["OK"].firstMatch
+        if release.waitForExistence(timeout: 5) { release.tap() }
+        XCTAssertTrue(app.buttons["导航菜单"].firstMatch.waitForExistence(timeout: 15))
+    }
+
+    @MainActor
     private func openSettings(in app: XCUIApplication) {
         let nav = app.buttons["导航菜单"].firstMatch
         XCTAssertTrue(nav.waitForExistence(timeout: 20))
