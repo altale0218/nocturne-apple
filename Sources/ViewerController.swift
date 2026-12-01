@@ -536,11 +536,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     }
     private func updateNativeMenu193() {
         guard let button = moreButton193 else { return }
-        if #available(iOS 13, *) {
-            let icon = UIImage(systemName: storage.envelope.privateMode && assets[selected].encrypted != nil ? "shield" : "ellipsis",
-                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold))?.withTintColor(.white, renderingMode: .alwaysOriginal)
-            if #available(iOS 15, *), var style = button.configuration { style.image = icon; button.configuration = style } else { button.setImage(icon, for: .normal) }
-        }
+        let protected = storage.envelope.privateMode && assets[selected].encrypted != nil
+        setChromeSymbol(protected ? "shield" : "ellipsis", on: button)
         if #available(iOS 14, *) {
             var entries: [UIMenuElement] = []
             if assets[selected].native != nil && !storage.envelope.privateMode && addPrivate199 != nil {
