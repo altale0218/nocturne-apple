@@ -565,17 +565,24 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
     }
     private func chooseAccent() {
         if #available(iOS 14, *) {
+            let previous = storage.state.settings
             let palette = AccentPaletteController(title: label("accent"),
-                                                  color: Theme.accent(storage.state.settings.accentHex))
-            palette.applyColor = { [weak self] hex in
+                                                  color: Theme.accent(previous.accentHex),
+                                                  customColors: previous.customAccentColors ?? [])
+            palette.applyColor = { [weak self] hex, colors in
                 guard let self else { return false }
-                let previous = self.storage.state.settings.accentHex
-                guard previous != hex else { return true }
-                self.storage.update { $0.settings.accentHex = hex }
+                guard previous.accentHex != hex || (previous.customAccentColors ?? []) != colors else { return true }
+                self.storage.update { state in
+                    state.settings.accentHex = hex
+                    state.settings.customAccentColors = colors
+                }
                 do {
                     try self.storage.save()
                 } catch {
-                    self.storage.update { $0.settings.accentHex = previous }
+                    self.storage.update { state in
+                        state.settings.accentHex = previous.accentHex
+                        state.settings.customAccentColors = previous.customAccentColors
+                    }
                     return false
                 }
                 self.applyAppearance()
@@ -949,10 +956,13 @@ private enum AppleUpdateNetwork {
 
 @available(iOS 14.0, *)
 private final class AccentPaletteController: UIViewController, UIColorPickerViewControllerDelegate {
-    var applyColor: ((String) -> Bool)?
+    var applyColor: ((String, [String]) -> Bool)?
     private let colorWell = UIColorWell()
     private let custom = UIButton(type: .system)
-    private var swatches: [UIButton] = []
+    private var swatches: [(hex: String, button: UIButton)] = []
+    private let customSwatches = UIStackView()
+    private let customScroll = UIScrollView()
+    private var customColors: [String]
     private let colors: [(label: String, hex: String)] = [
         (Strings.text("蓝色", "Blue", "ブルー", "藍色"), "#2969DB"),
         (Strings.text("青色", "Teal", "ティール", "青色"), "#356F67"),
@@ -962,7 +972,8 @@ private final class AccentPaletteController: UIViewController, UIColorPickerView
         (Strings.text("橙色", "Orange", "オレンジ", "橙色"), "#B85D24")
     ]
 
-    init(title: String, color: UIColor) {
+    init(title: String, color: UIColor, customColors: [String]) {
+        self.customColors = Array(customColors.prefix(12))
         super.init(nibName: nil, bundle: nil)
         self.title = title
         colorWell.selectedColor = color
@@ -995,24 +1006,17 @@ private final class AccentPaletteController: UIViewController, UIColorPickerView
             row.spacing = 12
             for index in start..<min(start + 3, colors.count) {
                 let entry = colors[index]
-                let button = UIButton(type: .system)
-                button.backgroundColor = Theme.accent(entry.hex)
-                button.tintColor = .white
-                button.layer.cornerRadius = 12
-                button.heightAnchor.constraint(equalToConstant: 50).isActive = true
-                button.accessibilityLabel = entry.label
-                button.addAction(UIAction { [weak self] _ in
-                    self?.colorWell.selectedColor = Theme.accent(entry.hex)
-                    self?.refreshSelection()
-                }, for: .touchUpInside)
-                swatches.append(button)
-                row.addArrangedSubview(button)
+                row.addArrangedSubview(swatch(for: entry.hex, label: entry.label))
             }
             presets.addArrangedSubview(row)
         }
 
         let footer = UIStackView(arrangedSubviews: [custom, UIView()])
-        let stack = UIStackView(arrangedSubviews: [presets, footer])
+        customSwatches.spacing = 12
+        customSwatches.translatesAutoresizingMaskIntoConstraints = false
+        customScroll.addSubview(customSwatches)
+        customScroll.showsHorizontalScrollIndicator = false
+        let stack = UIStackView(arrangedSubviews: [presets, customScroll, footer])
         stack.axis = .vertical
         stack.spacing = 20
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -1023,8 +1027,18 @@ private final class AccentPaletteController: UIViewController, UIColorPickerView
         NSLayoutConstraint.activate([
             width, stack.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
             stack.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            stack.topAnchor.constraint(equalTo: safe.topAnchor, constant: 20)
+            stack.topAnchor.constraint(equalTo: safe.topAnchor, constant: 20),
+            customScroll.heightAnchor.constraint(equalToConstant: 50),
+            customSwatches.leadingAnchor.constraint(equalTo: customScroll.contentLayoutGuide.leadingAnchor),
+            customSwatches.trailingAnchor.constraint(equalTo: customScroll.contentLayoutGuide.trailingAnchor),
+            customSwatches.topAnchor.constraint(equalTo: customScroll.frameLayoutGuide.topAnchor),
+            customSwatches.bottomAnchor.constraint(equalTo: customScroll.frameLayoutGuide.bottomAnchor)
         ])
+        if let active = selectedHex, !colors.contains(where: { $0.hex == active }), !customColors.contains(active) {
+            customColors.insert(active, at: 0)
+            if customColors.count > 12 { customColors.removeLast() }
+        }
+        rebuildCustomSwatches()
         refreshSelection()
     }
 
@@ -1035,15 +1049,41 @@ private final class AccentPaletteController: UIViewController, UIColorPickerView
         return String(format: "#%02X%02X%02X", rgb[0], rgb[1], rgb[2])
     }
 
+    private func swatch(for hex: String, label: String) -> UIButton {
+        let button = UIButton(type: .system)
+        button.backgroundColor = Theme.accent(hex)
+        button.tintColor = .white
+        button.layer.cornerRadius = 12
+        button.heightAnchor.constraint(equalToConstant: 50).isActive = true
+        button.accessibilityLabel = label
+        button.addAction(UIAction { [weak self] _ in
+            self?.colorWell.selectedColor = Theme.accent(hex)
+            self?.refreshSelection()
+        }, for: .touchUpInside)
+        swatches.append((hex, button))
+        return button
+    }
+
+    private func rebuildCustomSwatches() {
+        let old = customSwatches.arrangedSubviews
+        swatches.removeAll { entry in old.contains { $0 === entry.button } }
+        for button in old { customSwatches.removeArrangedSubview(button); button.removeFromSuperview() }
+        for hex in customColors {
+            let button = swatch(for: hex, label: hex)
+            button.widthAnchor.constraint(equalToConstant: 60).isActive = true
+            customSwatches.addArrangedSubview(button)
+        }
+        customScroll.isHidden = customColors.isEmpty
+        for constraint in customScroll.constraints where constraint.firstAttribute == .height {
+            constraint.constant = customColors.isEmpty ? 0 : 50
+        }
+    }
+
     @objc private func refreshSelection() {
         let hex = selectedHex
-        let customSelected = hex != nil && !colors.contains { $0.hex == hex }
-        custom.backgroundColor = customSelected ? colorWell.selectedColor : .secondarySystemGroupedBackground
-        custom.tintColor = customSelected ? .white : .label
-        custom.accessibilityValue = customSelected ? hex : nil
         navigationItem.rightBarButtonItem?.isEnabled = hex != nil
-        for (index, button) in swatches.enumerated() {
-            let selected = colors[index].hex == hex
+        for (value, button) in swatches {
+            let selected = value == hex
             button.setImage(selected ? UIImage(systemName: "checkmark") : nil, for: .normal)
             button.accessibilityTraits = selected ? [.button, .selected] : .button
         }
@@ -1059,6 +1099,11 @@ private final class AccentPaletteController: UIViewController, UIColorPickerView
 
     func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
         colorWell.selectedColor = viewController.selectedColor
+        if let hex = selectedHex, !colors.contains(where: { $0.hex == hex }), !customColors.contains(hex) {
+            customColors.insert(hex, at: 0)
+            if customColors.count > 12 { customColors.removeLast() }
+            rebuildCustomSwatches()
+        }
         refreshSelection()
     }
 
@@ -1073,7 +1118,7 @@ private final class AccentPaletteController: UIViewController, UIColorPickerView
 
     @objc private func apply() {
         guard let hex = selectedHex else { return }
-        if applyColor?(hex) == true {
+        if applyColor?(hex, customColors) == true {
             navigationController?.popViewController(animated: true)
         } else {
             let alert = UIAlertController(
