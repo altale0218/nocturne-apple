@@ -125,10 +125,14 @@ def capture_gallery(family, simulator, app, test_build, env):
         run(prefix + ['addmedia', udid, *seeds], 'gallery-seed.log', env, 30)
     except (subprocess.TimeoutExpired, RuntimeError):
         print('Synthetic media import delayed; using the simulator Photos fixtures already present.', flush=True)
-    run(test_build + ['-destination', 'platform=iOS Simulator,id=' + udid,
+    smoke = os.environ.get('GITHUB_REF_NAME', '').find('-sync-smoke-') >= 0
+    selected = ['-only-testing:GalleryVisualTests/GalleryVisualTests/testBrowserWindowAndSyncSettings'] if smoke else []
+    run(test_build + selected + ['-destination', 'platform=iOS Simulator,id=' + udid,
                       '-parallel-testing-enabled', 'NO', '-destination-timeout', '120',
                       '-resultBundlePath', str(OUT / 'gallery-authorization.xcresult'),
                       'test-without-building'], 'gallery-auth-ui.log', env, 600)
+    if smoke:
+        return
     run(prefix + ['launch', udid, app_id], 'gallery-launch.log', env, 40)
     for appearance in ('light', 'dark'):
         run(prefix + ['ui', udid, 'appearance', appearance], f'gallery-{appearance}-appearance.log', env, 30)
