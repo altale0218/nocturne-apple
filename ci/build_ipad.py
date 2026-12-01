@@ -127,6 +127,10 @@ def capture_gallery(family, simulator, app, test_build, env):
         print('Synthetic media import delayed; using the simulator Photos fixtures already present.', flush=True)
     smoke = os.environ.get('GITHUB_REF_NAME', '').find('-sync-smoke-') >= 0
     selected = ['-only-testing:GalleryVisualTests/GalleryVisualTests/testBrowserWindowAndSyncSettings'] if smoke else []
+    update_only = '-tablet-update-' in os.environ.get('GITHUB_REF_NAME', '')
+    if update_only:
+        selected = ['-only-testing:GalleryVisualTests/GalleryVisualTests/testTabletUpdateRows']
+
     run(test_build + selected + ['-destination', 'platform=iOS Simulator,id=' + udid,
                       '-parallel-testing-enabled', 'NO', '-destination-timeout', '120',
                       '-resultBundlePath', str(OUT / 'gallery-authorization.xcresult'),
