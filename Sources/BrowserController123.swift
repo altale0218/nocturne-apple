@@ -27,9 +27,11 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
     private lazy var backButton = button("chevron.left", text("返回", "Back", "戻る", "返回"), #selector(back))
     private lazy var windowsButton = button("square.on.square", text("标签页", "Tabs", "タブ", "分頁"), #selector(showWindows))
     private lazy var menuButton = button("ellipsis", text("网页菜单", "Page menu", "ページメニュー", "網頁選單"), nil)
-    private var lastFind = ""
     private let store = WKWebsiteDataStore.nonPersistent()
-    private var pages: [WKWebView] = [], current: WKWebView?, observation: NSKeyValueObservation?
+    private var pages: [WKWebView] = [], current: WKWebView?
+    private var observation: NSKeyValueObservation?
+    private var previousProgress: Float = 0
+    private var pendingAddress: URL?
     private let records193: BrowserRecords193
     init(storage: SecureStorage) { records193 = BrowserRecords193(storage); super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -167,13 +169,57 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
         guard pages.count < 4 else { return nil }
         let config = WKWebViewConfiguration(); config.websiteDataStore = store; config.preferences.javaScriptCanOpenWindowsAutomatically = false; config.allowsAirPlayForMediaPlayback = false; config.allowsPictureInPictureMediaPlayback = false; config.mediaTypesRequiringUserActionForPlayback = .all
         let page = WKWebView(frame: host.bounds, configuration: config); page.navigationDelegate = self; page.uiDelegate = self; page.isInspectable = false; page.allowsBackForwardNavigationGestures = true
+        page.isFindInteractionEnabled = true
+        page.scrollView.keyboardDismissMode = .interactive
         pages.append(page); select(page); return page
     }
     private func select(_ page: WKWebView) {
-        current?.pauseAllMediaPlayback(); current?.removeFromSuperview(); observation = nil; current = page; homeScroll.isHidden = true; host.addSubview(page); page.frame = host.bounds
-        observation = page.observe(\.estimatedProgress, options: [.new]) { [weak self] page, _ in self?.progress.setProgress(Float(page.estimatedProgress), animated: true); self?.progress.isHidden = page.estimatedProgress >= 1 }
-        field.text = page.url?.absoluteString; view.setNeedsLayout(); refreshTabs()
+        guard current !== page else { return }
+        current?.findInteraction?.dismissFindNavigator()
+        current?.pauseAllMediaPlayback()
+        current?.removeFromSuperview()
+        observation = nil
+        current = page
+        pendingAddress = nil
+        homeScroll.isHidden = true
+        page.frame = host.bounds
+        host.addSubview(page)
+        previousProgress = 0
+        progress.setProgress(0, animated: false)
+        updateProgress(for: page)
+        observation = page.observe(\.estimatedProgress, options: [.new]) { [weak self] page, _ in
+            DispatchQueue.main.async { [weak self, weak page] in
+                guard let self, let page else { return }
+                self.updateProgress(for: page)
+            }
+        }
+        showCurrentAddress()
+        view.setNeedsLayout()
+        refreshTabs()
     }
+
+    private func updateProgress(for page: WKWebView) {
+        guard current === page else { return }
+        let fraction = Float(page.estimatedProgress)
+        if fraction >= 1 || (!page.isLoading && pendingAddress == nil) {
+            progress.isHidden = true
+            return
+        }
+        if progress.isHidden || fraction < previousProgress {
+            previousProgress = 0
+            progress.setProgress(0, animated: false)
+        }
+        progress.isHidden = false
+        guard fraction - previousProgress >= 0.04 else { return }
+        previousProgress = fraction
+        progress.setProgress(fraction, animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    private func showCurrentAddress() {
+        guard !field.isFirstResponder else { return }
+        field.text = (pendingAddress ?? current?.url)?.absoluteString
+    }
+
     private func refreshTabs() {
         backButton.isEnabled = current?.canGoBack == true
         windowsButton.accessibilityValue = String(pages.count)
@@ -218,6 +264,8 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
     }
 
     @objc private func goHome() {
+        current?.findInteraction?.dismissFindNavigator()
+        pendingAddress = nil
         current?.pauseAllMediaPlayback()
         current?.removeFromSuperview()
         current = nil
@@ -231,7 +279,11 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
     @objc private func forward() { current?.goForward() }
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         guard let url = WebPolicy123.address(field.text ?? ""), let page = current ?? newPage() else { return false }
-        field.resignFirstResponder(); page.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)); return true
+        pendingAddress = url
+        field.resignFirstResponder()
+        showCurrentAddress()
+        page.load(URLRequest(url: url))
+        return true
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(action.request.url.map(WebPolicy123.allowed) == true && action.targetFrame != nil ? .allow : .cancel)
@@ -241,13 +293,35 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
         decisionHandler(response.canShowMIMEType && !attachment ? .allow : .cancel)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if webView === current { field.text = webView.url?.absoluteString }
+        if webView === current {
+            pendingAddress = nil
+            showCurrentAddress()
+            updateProgress(for: webView)
+            refreshTabs()
+        }
         if let url = webView.url, WebPolicy123.allowed(url) {
             let entry = BrowserEntry193(url: url.absoluteString, title: String((webView.title ?? url.host ?? "网页").prefix(200)), visited: Date())
             records193.remember(entry)
         }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleNavigationFailure(webView, error: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleNavigationFailure(webView, error: error)
+    }
+
+    private func handleNavigationFailure(_ page: WKWebView, error: Error) {
+        let failure = error as NSError
+        guard current === page, !page.isLoading,
+              !(failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled) else { return }
+        progress.isHidden = true
+        pendingAddress = nil
+        showCurrentAddress()
         refreshTabs()
     }
+
     func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         completionHandler(challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust ? .performDefaultHandling : .cancelAuthenticationChallenge, nil)
     }
@@ -316,18 +390,8 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
 
     private func findOnPage() {
         guard let page = current else { return }
-        let alert = UIAlertController(title: text("在页面上查找", "Find on Page", "ページ内検索", "在頁面上尋找"), message: nil, preferredStyle: .alert)
-        alert.addTextField { $0.text = self.lastFind; $0.returnKeyType = .search }
-        alert.addAction(UIAlertAction(title: Strings.cancel, style: .cancel))
-        alert.addAction(UIAlertAction(title: text("查找", "Find", "検索", "尋找"), style: .default) { [weak self, weak alert, weak page] _ in
-            guard let self, let page, self.current === page,
-                  let query = alert?.textFields?.first?.text, !query.isEmpty else { return }
-            self.lastFind = query
-            let configuration = WKFindConfiguration()
-            configuration.wraps = true
-            page.find(query, configuration: configuration) { _ in }
-        })
-        present(alert, animated: true)
+        field.resignFirstResponder()
+        page.findInteraction?.presentFindNavigator(showingReplace: false)
     }
 
     private func clearSession() {

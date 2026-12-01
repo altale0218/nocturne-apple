@@ -431,6 +431,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             self.returnViewport.addSubview(ghost)
             return self.returnViewport
         }
+        viewer.openingViewport = view.bounds.size
         viewer.loadViewIfNeeded()
         present(viewer, animated: false)
     }

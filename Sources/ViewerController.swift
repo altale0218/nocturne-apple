@@ -75,6 +75,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     var addPrivate199: ((UIViewController, [MediaAsset193]) -> Void)?
     var openingFrame199: CGRect?
     var openingImage199: UIImage?
+    var openingViewport: CGSize?
     private weak var openingGhost: UIImageView?
     var returnImageHost: ((UIImageView) -> UIView?)?
     var returnFrame199: ((String, UIView) -> CGRect?)?
@@ -340,8 +341,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     }
     private var photoRequestSize: CGSize {
         let scale = view.window?.screen.scale ?? UIScreen.main.scale
-        let bounds = stage.bounds.isEmpty ? view.bounds : stage.bounds
-        return CGSize(width: max(600, bounds.width * scale), height: max(600, bounds.height * scale))
+        let size = stage.bounds.isEmpty ? (openingViewport ?? view.bounds.size) : stage.bounds.size
+        return CGSize(width: max(600, size.width * scale), height: max(600, size.height * scale))
     }
 
     private func requestOriginalOnZoom() {

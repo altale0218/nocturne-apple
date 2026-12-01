@@ -571,6 +571,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     }
     private var selectedTab = SyncTab.connect
     private var tabButtons: [UIButton] = []
+    private var renderedDevices: [String]?
     private var settingsCard: UIView?
     private var connectionOptions: UIView?
     private var pairingOptions: UIView?
@@ -1114,16 +1115,20 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     }
 
     private func refreshNearbyDevices() {
-        for view in nearbyDevices.arrangedSubviews { nearbyDevices.removeArrangedSubview(view); view.removeFromSuperview() }
         let isPairing = selectedTab == .pair
         let trustedAddresses = Set(trustedDevices.map { $0.address })
         let devices = isPairing
             ? nearbyAddresses.map { (name: $0.key, address: $0.value, id: nil as String?) }.filter { !trustedAddresses.contains($0.address) }
             : trustedDevices.map { (name: $0.name, address: $0.address, id: Optional($0.id)) }
+        let ordered = devices.sorted { ($0.name, $0.address, $0.id ?? "") < ($1.name, $1.address, $1.id ?? "") }
+        let presentation = [isPairing ? "pair" : "connect"] + ordered.flatMap { [$0.name, $0.address, $0.id ?? ""] }
+        guard renderedDevices != presentation else { return }
+        renderedDevices = presentation
+        for view in nearbyDevices.arrangedSubviews { nearbyDevices.removeArrangedSubview(view); view.removeFromSuperview() }
         if devices.isEmpty {
             nearbyDevices.addArrangedSubview(Self.label(isPairing ? "未发现待配对的新设备。" : "还没有已配对的设备。请先打开「配对设备」。", style: .footnote))
         }
-        for (name, ip, peerID) in devices.sorted(by: { ($0.name, $0.address) < ($1.name, $1.address) }) {
+        for (name, ip, peerID) in ordered {
             let label = Self.displayName(name)
             let button = UIButton(type: .system)
             button.configuration = Self.action(title: isPairing ? "配对" : "连接", symbol: isPairing ? "link" : "wifi")
