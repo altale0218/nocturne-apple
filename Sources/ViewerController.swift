@@ -17,7 +17,6 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private var privateLiveObservation193: NSKeyValueObservation?
     private let stage = UIView()
     private let photoBackdrop = UIImageView()
-    private let statusContrast = CAGradientLayer()
     private let backdropQueue = DispatchQueue(label: "com.nocturne.viewer-backdrop", qos: .userInitiated)
     private var pendingBackdrop: DispatchWorkItem?
     private var backdropAssetID: String?
@@ -65,9 +64,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private var closing199 = false
     private var immersive = false
     private let immersionShade = UIView()
-    private let topFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-    private let tabletStatusPhoto = UIImageView()
-    private let tabletStatusMask = CAGradientLayer()
+    private let topFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
     private var openingMore = false
     private var selectedScreenRequest = PHInvalidImageRequestID
     private var selectedOriginalWork: DispatchWorkItem?
@@ -120,27 +117,12 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         back.accessibilityLabel = "返回图库"
         more.accessibilityLabel = "更多查看器选项"
         topFrost.isUserInteractionEnabled = false
-        if traitCollection.userInterfaceIdiom == .pad {
-            topFrost.effect = nil
-            tabletStatusPhoto.contentMode = .scaleAspectFit
-            tabletStatusPhoto.isUserInteractionEnabled = false
-            tabletStatusMask.colors = [1.0, 1.0, 0.72, 0.32, 0.08, 0.0].map {
-                UIColor.black.withAlphaComponent($0).cgColor
-            }
-            tabletStatusMask.locations = [0, 0.18, 0.43, 0.67, 0.85, 1]
-            topFrost.layer.mask = tabletStatusMask
-            topFrost.contentView.addSubview(tabletStatusPhoto)
-        }
+        topFrost.isHidden = true
         pagePoster.contentMode = .scaleAspectFit
         pagePoster.isHidden = true
         pagePoster.isUserInteractionEnabled = false
         stage.addSubview(pagePoster)
         stage.addSubview(topFrost)
-        statusContrast.colors = [UIColor.black.withAlphaComponent(0.56).cgColor,
-                                 UIColor.black.withAlphaComponent(0.50).cgColor,
-                                 UIColor.clear.cgColor]
-        statusContrast.locations = [0, 0.63, 1]
-        stage.layer.addSublayer(statusContrast)
         styleChromeButton(back, symbol: "chevron.left")
         styleChromeButton(more, symbol: "ellipsis")
         stage.addSubview(chrome)
@@ -288,34 +270,18 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         updateMark()
     }
     private func layoutStatusFrost(topInset: CGFloat) {
-        let visible = !immersive && topInset > 0
-        topFrost.isHidden = !visible
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        statusContrast.isHidden = !visible
-        defer { CATransaction.commit() }
+        let statusArea = CGRect(x: 0, y: 0, width: stage.bounds.width, height: topInset)
+        let photoFrame = image.convert(image.bounds, to: stage)
+        let showingPhoto = assets.indices.contains(selected) && assets[selected].mediaType == .image
+        let visible = !immersive && showingPhoto && image.image != nil && topInset > 0
+            && zoom.zoomScale > zoom.minimumZoomScale + 0.01 && photoFrame.intersects(statusArea)
+        if topFrost.isHidden == visible { topFrost.isHidden = !visible }
         guard visible else { return }
-        let isPad = traitCollection.userInterfaceIdiom == .pad
-        topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: topInset + (isPad ? 40 : 12))
-        if isPad {
-            tabletStatusMask.frame = topFrost.bounds
-            layoutTabletStatusPhoto()
-        } else {
-            applyBlurMask(to: topFrost, holdUntil: max(0, topInset - 22))
+        let frame = CGRect(x: 0, y: 0, width: statusArea.width, height: topInset + 12)
+        if topFrost.frame != frame {
+            topFrost.frame = frame
+            applyBlurMask(to: topFrost, holdUntil: max(0, topInset - 14))
         }
-        statusContrast.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: topInset + 10)
-        if isPad {
-            let dark = traitCollection.userInterfaceStyle == .dark
-            let tint: UIColor = dark ? .black : .white
-            statusContrast.colors = [tint.withAlphaComponent(dark ? 0.06 : 0.045).cgColor,
-                                     tint.withAlphaComponent(0.018).cgColor, tint.withAlphaComponent(0).cgColor]
-        }
-    }
-
-    private func layoutTabletStatusPhoto() {
-        guard traitCollection.userInterfaceIdiom == .pad, !topFrost.isHidden else { return }
-        // Use the same aspect-fit viewport as the foreground, including its zoom and pan.
-        tabletStatusPhoto.frame = image.convert(image.bounds, to: topFrost.contentView)
     }
 
     private func show(_ index: Int, count: Bool = true, centerStrip: Bool = true, posterOnly: Bool = false, keepingPoster: Bool = false) {
@@ -324,8 +290,6 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         let reuseSharpImage = keepingPoster && index == selected && fullReady193 && assets[index].mediaType == .image
         let initialPoster = generation == 0 ? openingImage199 : nil
         if index != selected || generation == 0 {
-            tabletStatusPhoto.layer.removeAllAnimations()
-            tabletStatusPhoto.image = nil
         }
         generation += 1; let token = generation; selected = index; fullReady193 = reuseSharpImage
         adjacentPreview?.cancel()
@@ -1047,10 +1011,10 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         targetContentOffset.pointee.x = min(CGFloat(assets.count - 1), max(0, projected.rounded())) * step
     }
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        if scrollView === zoom { layoutTabletStatusPhoto() }
+        if scrollView === zoom { layoutStatusFrost(topInset: view.safeAreaInsets.top) }
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if scrollView === zoom { layoutTabletStatusPhoto(); return }
+        if scrollView === zoom { layoutStatusFrost(topInset: view.safeAreaInsets.top); return }
         guard scrollView === strip, strip.isTracking || strip.isDragging || strip.isDecelerating else { return }
         selectStripPreview()
     }
@@ -1136,11 +1100,6 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                     return
                 }
                 let duration: TimeInterval = self.storage.state.settings.reducedMotion || UIAccessibility.isReduceMotionEnabled ? 0 : 0.15
-                if self.traitCollection.userInterfaceIdiom == .pad {
-                    // The moving video keeps its existing photo-derived background and is never covered by a frozen frame.
-                    let usePhoto = self.assets[self.selected].mediaType == .image
-                    self.tabletStatusPhoto.image = usePhoto ? blurred : nil
-                }
                 UIView.transition(with: self.photoBackdrop,
                                   duration: duration,
                                   options: [.transitionCrossDissolve, .beginFromCurrentState, .allowUserInteraction]) {
@@ -1183,7 +1142,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         show(selected, centerStrip: false, keepingPoster: true)
     }
     private func time(_ value: Double) -> String { let seconds = value.isFinite ? max(0, Int(value)) : 0; return String(format: "%02d:%02d", seconds / 60, seconds % 60) }
-    @objc private func backgrounded() { pendingBackdrop?.cancel(); pendingBackdrop = nil; backdropAssetID = nil; photoBackdrop.layer.removeAllAnimations(); photoBackdrop.image = nil; tabletStatusPhoto.layer.removeAllAnimations(); tabletStatusPhoto.image = nil; stripCommit?.cancel(); privateLiveObservation193?.invalidate(); privateLiveObservation193 = nil; privateLive193?.pause(); privateLive193 = nil; playerLayer.player = player; playerLayer.opacity = 1; liveHolding193 = false; repository.manager.cancelImageRequest(liveRequest193); live193.stopPlayback(); live193.livePhoto = nil; live193.alpha = 0; player?.pause(); holding = false; updatePlayIcon() }
+    @objc private func backgrounded() { pendingBackdrop?.cancel(); pendingBackdrop = nil; backdropAssetID = nil; photoBackdrop.layer.removeAllAnimations(); photoBackdrop.image = nil; stripCommit?.cancel(); privateLiveObservation193?.invalidate(); privateLiveObservation193 = nil; privateLive193?.pause(); privateLive193 = nil; playerLayer.player = player; playerLayer.opacity = 1; liveHolding193 = false; repository.manager.cancelImageRequest(liveRequest193); live193.stopPlayback(); live193.livePhoto = nil; live193.alpha = 0; player?.pause(); holding = false; updatePlayIcon() }
     deinit { pendingBackdrop?.cancel(); stripCommit?.cancel(); stopPlayer(); fade?.cancel(); NotificationCenter.default.removeObserver(self) }
 }
 

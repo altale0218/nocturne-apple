@@ -840,7 +840,7 @@ private enum AppleUpdateNetwork {
     private var generation = 0
     private var offer: (AppleUpdateNetwork.Offer, AppleUpdateSource)?
     private var local: URL?
-    private var status = "检查云端软件更新"
+    private var status = Strings.text("检查云端软件更新", "Check for software updates", "アップデートを確認", "檢查雲端軟體更新")
     private var spinning = false
     private var downloading = false
 
@@ -848,7 +848,7 @@ private enum AppleUpdateNetwork {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "软件更新"
+        title = Strings.text("软件更新", "Software Update", "ソフトウェアアップデート", "軟體更新")
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(closeUpdatePage))
         check()
     }
@@ -859,7 +859,7 @@ private enum AppleUpdateNetwork {
     @objc private func closeUpdatePage() { dismiss(animated: true) }
     override func numberOfSections(in tableView: UITableView) -> Int { 3 }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { [3, 3, 2][section] }
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { ["当前版本","云端更新","更新日志"][section] }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { [Strings.text("当前版本", "Current Version", "現在のバージョン", "目前版本"),Strings.text("云端更新", "Online Update", "オンライン更新", "雲端更新"),Strings.text("更新日志", "Release Notes", "リリースノート", "更新日誌")][section] }
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
         var title = "", symbol = "", subtitle: String?
@@ -867,28 +867,28 @@ private enum AppleUpdateNetwork {
         switch (indexPath.section, indexPath.row) {
         case (0,0): title = "Nocturne · \(Release.version)"; subtitle = "Build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")"; symbol = "app.badge.checkmark"; interactive = false
         case (0,1):
-            title = "接收测试版更新"; symbol = "testtube.2"; interactive = false
+            title = Strings.text("接收测试版更新", "Receive beta updates", "ベータ版を受け取る", "接收測試版更新"); symbol = "testtube.2"; interactive = false
             let control = UISwitch.settingsToggle(isOn: channel); control.isEnabled = !downloading
             cell.clipsToBounds = false
             control.addTarget(self, action: #selector(changeChannel(_:)), for: .valueChanged); cell.accessoryView = control
         case (0,2):
             let selected = AppleUpdateSource(rawValue: source)
-            title = "更新源"; subtitle = selected?.label ?? "自动选择 · Cloudflare / Gitee / GitHub"; symbol = selected?.icon ?? "arrow.triangle.branch"; interactive = !downloading
+            title = Strings.text("更新源", "Update source", "更新元", "更新來源"); subtitle = selected?.label ?? Strings.text("自动选择 · Cloudflare / Gitee / GitHub", "Automatic · Cloudflare / Gitee / GitHub", "自動選択 · Cloudflare / Gitee / GitHub", "自動選擇 · Cloudflare / Gitee / GitHub"); symbol = selected?.icon ?? "arrow.triangle.branch"; interactive = !downloading
         case (1,0):
             title = status; symbol = "icloud"; interactive = false
             if spinning { let spinner = UIActivityIndicatorView(style: .medium); spinner.startAnimating(); cell.accessoryView = spinner }
-        case (1,1): title = "检查更新"; symbol = "arrow.clockwise"; interactive = !downloading
+        case (1,1): title = Strings.text("检查更新", "Check for Updates", "アップデートを確認", "檢查更新"); symbol = "arrow.clockwise"; interactive = !downloading
         case (1,2):
-            title = local == nil ? "下载更新" : "另存到文件"
-            subtitle = offer.map { ($0.0.channel == "beta" ? "测试版" : "正式版") + " · " + $0.0.version + " · " + $0.1.label }
+            title = local == nil ? Strings.text("下载更新", "Download Update", "アップデートをダウンロード", "下載更新") : Strings.text("另存到文件", "Save to Files", "ファイルに保存", "另存到檔案")
+            subtitle = offer.map { ($0.0.channel == "beta" ? Strings.text("测试版", "Beta", "ベータ版", "測試版") : Strings.text("正式版", "Stable", "正式版", "正式版")) + " · " + $0.0.version + " · " + $0.1.label }
             symbol = local == nil ? "arrow.down.circle" : "folder"; interactive = offer != nil && !downloading
-        case (2,0): title = "当前版本日志"; symbol = "doc.text"
-        default: title = "历史版本日志"; symbol = "clock.arrow.circlepath"
+        case (2,0): title = Strings.text("当前版本日志", "Current Release Notes", "現在のリリースノート", "目前版本記錄"); symbol = "doc.text"
+        default: title = Strings.text("历史版本日志", "Release History", "リリース履歴", "歷史版本記錄"); symbol = "clock.arrow.circlepath"
         }
         let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .medium))
             ?? UIImage(systemName: "circle")
         let icon = UIImageView(image: image?.withRenderingMode(.alwaysTemplate))
-        icon.tintColor = .label
+        icon.tintColor = view.tintColor
         icon.contentMode = .center
         icon.widthAnchor.constraint(equalToConstant: 28).isActive = true
         let labels = UIStackView()
@@ -925,8 +925,8 @@ private enum AppleUpdateNetwork {
         case (0,2): if !downloading { selectSource() }
         case (1,1): if !downloading { check() }
         case (1,2): if !downloading { confirmDownload() }
-        case (2,0): message("当前版本", Release.notes)
-        case (2,1): message("历史版本", Release.history)
+        case (2,0): message(Strings.text("当前版本", "Current Version", "現在のバージョン", "目前版本"), Release.notes)
+        case (2,1): message(Strings.text("历史版本", "Release History", "リリース履歴", "歷史版本"), Release.history)
         default: break
         }
     }
@@ -934,7 +934,7 @@ private enum AppleUpdateNetwork {
         channel = control.isOn; UserDefaults.standard.set(channel, forKey: "update.beta"); check()
     }
     private func selectSource() {
-        let dialog = UIAlertController(title: "更新源", message: nil, preferredStyle: .alert)
+        let dialog = UIAlertController(title: Strings.text("更新源", "Update source", "更新元", "更新來源"), message: nil, preferredStyle: .alert)
         for (key, label) in [("auto", "自动选择")] + AppleUpdateSource.allCases.map({ ($0.rawValue, $0.label) }) {
             dialog.addAction(UIAlertAction(title: (source == key ? "✓  " : "") + label, style: .default) { [weak self] _ in
                 guard let self else { return }
@@ -981,8 +981,8 @@ private enum AppleUpdateNetwork {
                     else { succeeded += 1 }
                     if let candidate = result.offer, candidate.build > (self.offer?.0.build ?? installed) { self.offer = (candidate, result.source) }
                     self.spinning = tested < targets.count
-                    if let current = self.offer { self.status = "发现\(current.0.channel == "beta" ? "测试版" : "正式版") · \(current.0.version)" }
-                    else if succeeded > 0 { self.status = "已是最新版本" }
+                    if let current = self.offer { self.status = "发现\(current.0.channel == "beta" ? Strings.text("测试版", "Beta", "ベータ版", "測試版") : Strings.text("正式版", "Stable", "正式版", "正式版")) · \(current.0.version)" }
+                    else if succeeded > 0 { self.status = Strings.text("已是最新版本", "You're up to date", "最新版です", "已是最新版本") }
                     else if !self.spinning { self.status = failures.joined(separator: "\n") }
                     self.tableView.reloadData()
                 }
@@ -992,12 +992,12 @@ private enum AppleUpdateNetwork {
     private func confirmDownload() {
         if let local { export(local); return }
         guard let offer else { return }
-        let kind = offer.0.channel == "beta" ? "测试版" : "正式版"
+        let kind = offer.0.channel == "beta" ? Strings.text("测试版", "Beta", "ベータ版", "測試版") : Strings.text("正式版", "Stable", "正式版", "正式版")
         let size = ByteCountFormatter.string(fromByteCount: offer.0.size, countStyle: .file)
         let dialog = UIAlertController(title: "下载 \(kind) \(offer.0.version)",
             message: "\(offer.1.label) · \(size)\n\n\(offer.0.notes)\n\n下载后可存入「文件」，再用 AltStore 等已配置的工具签名安装。", preferredStyle: .alert)
         dialog.addAction(UIAlertAction(title: "取消", style: .cancel))
-        dialog.addAction(UIAlertAction(title: "下载更新", style: .default) { [weak self] _ in self?.download(offer) })
+        dialog.addAction(UIAlertAction(title: Strings.text("下载更新", "Download Update", "アップデートをダウンロード", "下載更新"), style: .default) { [weak self] _ in self?.download(offer) })
         present(dialog, animated: true)
     }
     private func download(_ chosen: (AppleUpdateNetwork.Offer, AppleUpdateSource)) {

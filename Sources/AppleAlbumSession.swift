@@ -556,9 +556,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         case connect, pair, settings
         var title: String {
             switch self {
-            case .connect: return "连接设备"
-            case .pair: return "配对设备"
-            case .settings: return "同步设置"
+            case .connect: return Strings.text("连接设备", "Connect", "接続", "連接裝置")
+            case .pair: return Strings.text("配对设备", "Pair", "ペアリング", "配對裝置")
+            case .settings: return Strings.text("同步设置", "Sync settings", "同期設定", "同步設定")
             }
         }
         var symbol: String {
@@ -631,7 +631,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "手机相册同步"
+        title = Strings.text("手机相册同步", "Photo library sync", "フォトライブラリの同期", "手機相簿同步")
         view.backgroundColor = .systemGroupedBackground
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(close))
         address.placeholder = "Android 的局域网 IP"
@@ -646,16 +646,16 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         pairing.addTarget(self, action: #selector(pair), for: .touchUpInside)
         connectDevice.configuration = Self.action(title: "连接已配对设备", symbol: "wifi")
         connectDevice.addTarget(self, action: #selector(verifyConnection), for: .touchUpInside)
-        searchDevices.configuration = Self.action(title: "搜索附近设备", symbol: "magnifyingglass")
+        searchDevices.configuration = Self.action(title: Strings.text("搜索附近设备", "Find nearby devices", "近くのデバイスを検索", "搜尋鄰近裝置"), symbol: "magnifyingglass")
         searchDevices.addTarget(self, action: #selector(rescanDevices), for: .touchUpInside)
         let help = UIButton(type: .system)
-        help.configuration = Self.action(title: "连接帮助与诊断", symbol: "questionmark.circle")
+        help.configuration = Self.action(title: Strings.text("连接帮助与诊断", "Connection help and diagnostics", "接続ヘルプと診断", "連線說明與診斷"), symbol: "questionmark.circle")
         help.addTarget(self, action: #selector(showConnectionHelp), for: .touchUpInside)
         discoveryStatus.font = .preferredFont(forTextStyle: .footnote)
         discoveryStatus.adjustsFontForContentSizeCategory = true
         discoveryStatus.textColor = .secondaryLabel
         discoveryStatus.numberOfLines = 0
-        start.configuration = Self.action(title: "核对并预估", symbol: "arrow.left.arrow.right", primary: true)
+        start.configuration = Self.action(title: Strings.text("核对并预估", "Review and estimate", "確認して見積もる", "核對並估算"), symbol: "arrow.left.arrow.right", primary: true)
         start.addTarget(self, action: #selector(run), for: .touchUpInside)
         for button in [pairing, connectDevice, start] {
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
@@ -664,7 +664,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         status.textColor = .label
         status.font = .preferredFont(forTextStyle: .subheadline)
         status.adjustsFontForContentSizeCategory = true
-        let progressTitle = Self.label("同步状态", style: .headline)
+        let progressTitle = Self.label(Strings.text("同步状态", "Sync status", "同期状況", "同步狀態"), style: .headline)
         progressTitle.accessibilityTraits.insert(.header)
         configureMetrics()
         preparation.numberOfLines = 0
@@ -704,7 +704,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         let networkHint = Self.label("在 Android 打开「同步设备」。如果热点上没有自动发现，请手动填写 Android 页面显示的局域网 IP。", style: .footnote)
         networkHint.textColor = .secondaryLabel
         let manual = UIButton(type: .system)
-        manual.configuration = Self.action(title: "手动输入地址", symbol: "keyboard")
+        manual.configuration = Self.action(title: Strings.text("手动输入地址", "Enter address manually", "アドレスを手入力", "手動輸入位址"), symbol: "keyboard")
         manual.addAction(UIAction { [weak self] _ in self?.toggleManualAddress() }, for: .touchUpInside)
         let manualCard = UIStackView(arrangedSubviews: [address, networkHint])
         manualCard.axis = .vertical
@@ -715,7 +715,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         tools.axis = .vertical
         tools.spacing = 8
         pairingTools = tools
-        let devices = Self.card("设备列表", fields: [nearbyDevices, tools])
+        let devices = Self.card(Strings.text("设备列表", "Devices", "デバイス一覧", "裝置清單"), fields: [nearbyDevices, tools])
         deviceOptions = devices
         let pairingCard = Self.card("手动配对", fields: [Self.label("在 Android 打开「同步设备」，并核对 Android 上显示的六位码。", style: .footnote), pairing])
         let connectionCard = Self.card("已配对设备", fields: [connectDevice])
@@ -730,7 +730,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
         verifyArchives.configuration = Self.action(title: "核验 Android 原件备份", symbol: "checkmark.shield")
         verifyArchives.addTarget(self, action: #selector(checkAndroidArchives), for: .touchUpInside)
-        let albumCard = Self.card("同步范围", fields: [
+        let albumCard = Self.card(Strings.text("同步范围", "Sync scope", "同期範囲", "同步範圍"), fields: [
             Self.label("双向核对全部照片和视频。Android 收到的项目会放入 Nocturne 相册；同步可能从 iCloud 下载原片。不会删除原片。", style: .subheadline),
         ])
         syncOptions = albumCard
@@ -739,12 +739,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         selectedDevice.font = .preferredFont(forTextStyle: .headline)
         selectedDevice.adjustsFontForContentSizeCategory = true
         selectedDevice.numberOfLines = 0
-        chooseAnother.configuration = Self.action(title: "更换设备", symbol: "arrow.left")
+        chooseAnother.configuration = Self.action(title: Strings.text("更换设备", "Change device", "デバイスを変更", "更換裝置"), symbol: "arrow.left")
         chooseAnother.addTarget(self, action: #selector(clearDevice), for: .touchUpInside)
-        let deviceDetail = Self.card("所选设备", fields: [selectedDevice, chooseAnother])
+        let deviceDetail = Self.card(Strings.text("所选设备", "Selected device", "選択したデバイス", "所選裝置"), fields: [selectedDevice, chooseAnother])
         selectedDeviceCard = deviceDetail
         let settingsHelp = UIButton(type: .system)
-        settingsHelp.configuration = Self.action(title: "连接帮助与诊断", symbol: "questionmark.circle")
+        settingsHelp.configuration = Self.action(title: Strings.text("连接帮助与诊断", "Connection help and diagnostics", "接続ヘルプと診断", "連線說明與診斷"), symbol: "questionmark.circle")
         settingsHelp.addTarget(self, action: #selector(showConnectionHelp), for: .touchUpInside)
         let archiveHint = Self.label("核验原件备份前，请在「连接设备」中连接 Android。", style: .footnote)
         archiveHint.textColor = .secondaryLabel
@@ -767,7 +767,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             row.spacing = 12
             settingsFields.insert(row, at: 0)
         }
-        let settings = Self.card("同步设置", fields: settingsFields)
+        let settings = Self.card(Strings.text("同步设置", "Sync settings", "同期設定", "同步設定"), fields: settingsFields)
         settingsCard = settings
         let stack = UIStackView(arrangedSubviews: [devices, pairingCard, connectionCard, deviceDetail, albumCard, start, settings, statusCard])
         stack.axis = .vertical; stack.spacing = 14
@@ -795,7 +795,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         ])
         loadTrustedDevices()
         if !trustedDevices.isEmpty {
-            status.text = "选择要同步的设备。"
+            status.text = Strings.text("选择要同步的设备。", "Choose a device to sync.", "同期するデバイスを選択してください。", "選擇要同步的裝置。")
         } else {
             selectedTab = .pair
             status.text = "在 Android 打开「同步设备」，确保两台设备连接同一个局域网。"
@@ -888,7 +888,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         if status.text != update.message { status.text = update.message }
         if let step = update.preparation {
             preparation.isHidden = false
-            preparation.text = ["核验本机原件", "对方核对本机发送清单", "本机核对对方接收清单", "双向测速", "等待双方确认"].enumerated().map {
+            preparation.text = [Strings.text("核验本机原件", "Verify local originals", "この端末の原本を検証", "核驗本機原件"), Strings.text("对方核对本机发送清单", "Peer checks outgoing items", "相手側で送信項目を照合", "對方核對本機傳送清單"), Strings.text("本机核对对方接收清单", "Check incoming items", "受信項目を照合", "本機核對接收清單"), Strings.text("双向测速", "Test both transfer directions", "双方向の速度を測定", "雙向測速"), Strings.text("等待双方确认", "Wait for both confirmations", "双方の確認を待つ", "等待雙方確認")].enumerated().map {
                 ($0.offset < step ? "✓  " : $0.offset == step ? "●  " : "○  ") + $0.element
             }.joined(separator: "\n")
         }
@@ -902,7 +902,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             showMetricValues(["—", "—", "—", "—"])
         }
         if #available(iOS 16.2, *), approvedSend + approvedReceive == 0, update.metrics == nil {
-            let phases = ["核验本机", "核对发送", "核对接收", "双向测速", "等待确认"]
+            let phases = ["核验本机", "核对发送", "核对接收", Strings.text("双向测速", "Test both transfer directions", "双方向の速度を測定", "雙向測速"), "等待确认"]
             let phase = update.preparation.flatMap { phases.indices.contains($0) ? phases[$0] : nil } ?? "核对原片"
             (syncActivity as? NocturneTaskActivity)?.update(phase: phase, percent: update.itemProgress.map { Int($0 * 100) })
         }
@@ -1046,7 +1046,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     }
 
     @objc private func showConnectionHelp() {
-        let dialog = UIAlertController(title: "连接帮助与诊断",
+        let dialog = UIAlertController(title: Strings.text("连接帮助与诊断", "Connection help and diagnostics", "接続ヘルプと診断", "連線說明與診斷"),
             message: "本页支持 iPhone 或 iPad 与 Android 同步。两台 Apple 设备之间的直接发现和同步尚未接入。\n\n两台设备需连接同一局域网。在 Android 打开「同步设备」，并允许该 iPhone 同步普通图库。\n\n首次连接时在 iPhone 选择 Android，输入 Android 显示的六位码。已配对后使用「连接设备」，无需再次输入代码。\n\n找不到设备时，可使用 Android 页面显示的局域网 IP，并检查 iOS 设置中的「本地网络」权限。", preferredStyle: .alert)
         dialog.addAction(UIAlertAction(title: "打开系统设置", style: .default) { _ in
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -1240,7 +1240,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         verifiedAddress = nil
         canReceiveOrdinaryLibrary = false
         address.text = nil
-        status.text = "选择要同步的设备。"
+        status.text = Strings.text("选择要同步的设备。", "Choose a device to sync.", "同期するデバイスを選択してください。", "選擇要同步的裝置。")
         switchDevicePage()
     }
 
@@ -1340,7 +1340,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         syncOptions?.isHidden = showingSettings || choosingDevice || (!connected && !canResume)
         start.isHidden = showingSettings || choosingDevice || (!connected && !canResume)
         verifyArchives.isEnabled = connected && job == nil
-        start.configuration?.title = canResume ? "重新核对" : "核对并预估"
+        start.configuration?.title = canResume ? Strings.text("重新核对", "Review again", "再確認", "重新核對") : Strings.text("核对并预估", "Review and estimate", "確認して見積もる", "核對並估算")
         refreshNearbyDevices()
     }
 
@@ -1506,7 +1506,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             controller.view.backgroundColor = .systemGroupedBackground
             let navigation = UINavigationController(rootViewController: controller)
             navigation.isModalInPresentation = true
-            controller.title = "确认相册同步"
+            controller.title = Strings.text("确认相册同步", "Confirm photo sync", "写真の同期を確認", "確認相簿同步")
             let scroll = UIScrollView()
             let stack = UIStackView()
             stack.axis = .vertical
@@ -1826,13 +1826,13 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             status.text = "相册内容已变化。请重新核对后确认。"
         case let failure as AppleAlbumSession.TransferFailure:
             let retry = AppleAlbumSession.canReconnect(failure)
-            if retry { start.configuration?.title = "重新核对" }
+            if retry { start.configuration?.title = Strings.text("重新核对", "Review again", "再確認", "重新核對") }
             status.text = "\(failure.stage)失败：\(failure.reason)。" +
                 (retry ? "网络恢复后可继续，已写入的原件会先核对。" : "请检查这一步后再试。")
         case let failure where AppleAlbumSession.canReconnect(failure) && resumeDeviceAddress == nil:
             status.text = "无法连接 Android。请确认两台设备在同一局域网、iOS 已允许本地网络，并在 Android 打开「同步设备」。"
         case let failure where AppleAlbumSession.canReconnect(failure):
-            start.configuration?.title = "重新核对"
+            start.configuration?.title = Strings.text("重新核对", "Review again", "再確認", "重新核對")
             status.text = "连接中断。重新连接同一局域网后，可继续核对并传输剩余原片。"
         case AppleSyncTransport.Failure.rejected("busy"): status.text = "Android 正在处理其他同步，请稍后重试。"
         case AppleSyncTransport.Failure.rejected("mode173"), AppleSyncTransport.Failure.rejected("consent173"):

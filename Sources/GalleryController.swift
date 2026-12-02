@@ -10,7 +10,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     let layout = GalleryLayout(), panel = PreparationPanel()
     private(set) var collection: UICollectionView!
     private let titleLabel = UILabel()
-    private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+    private let statusFrost = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
     private let gridViewport = UIView()
     private let headerChrome = GalleryHeaderChrome()
     private let returnViewport = UIView()
@@ -38,7 +38,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private weak var drawerDismissControl: UIControl?
     private var shown: [MediaAsset193] = []
     private var filter = "all"
-    private let sortingTitles = ["拍摄时间 · 新到旧", "拍摄时间 · 旧到新", "最多观看", "名称 A–Z", "最新导入"]
+    private var sortingTitles: [String] { [Strings.text("拍摄时间 · 新到旧", "Capture date · newest first", "撮影日 · 新しい順", "拍攝日期 · 由新到舊"), Strings.text("拍摄时间 · 旧到新", "Capture date · oldest first", "撮影日 · 古い順", "拍攝日期 · 由舊到新"), Strings.text("最多观看", "Most viewed", "閲覧回数順", "最多觀看"), Strings.text("名称 A–Z", "Name A–Z", "名前 A–Z", "名稱 A–Z"), Strings.text("最新导入", "Recently imported", "最近読み込んだ順", "最近匯入")] }
     private var sidebar193: UIView?
     private var draggingDrawer = false
     private var closingDrawerInteractively = false
@@ -62,6 +62,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private let scrollThumb = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
     private let scrollGrip = UIImageView(image: UIImage(systemName: "chevron.up.chevron.down"))
     private let scrollDate = UILabel()
+    private let scrollDateMaterial = NativeGlass193()
     private let scrollDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
@@ -129,16 +130,18 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let scrub = UIPanGestureRecognizer(target: self, action: #selector(scrubGallery193(_:)))
         scrub.maximumNumberOfTouches = 1
         scrollRail.addGestureRecognizer(scrub)
-        scrollDate.backgroundColor = .secondarySystemBackground
+        scrollDate.backgroundColor = .clear
+        scrollDateMaterial.isUserInteractionEnabled = false
         scrollDate.textColor = .label
         scrollDate.font = .preferredFont(forTextStyle: .footnote)
         scrollDate.adjustsFontSizeToFitWidth = true
         scrollDate.textAlignment = .center
         scrollDate.layer.cornerRadius = 8
         scrollDate.clipsToBounds = true
-        scrollDate.isHidden = true
+        scrollDateMaterial.isHidden = true
         foreground.addSubview(scrollRail)
-        foreground.addSubview(scrollDate)
+        scrollDateMaterial.contentView.addSubview(scrollDate)
+        foreground.addSubview(scrollDateMaterial)
         statusFrost.isUserInteractionEnabled = false
         foreground.addSubview(statusFrost)
         titleLabel.font = .systemFont(ofSize: 34, weight: .bold)
@@ -189,8 +192,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         statusFrost.frame = CGRect(x: 0, y: 0, width: view.bounds.width,
-                                   height: safe.top + (isPad ? 28 : 85))
-        applyBlurMask(to: statusFrost, holdUntil: isPad ? safe.top : max(0, safe.top - 12))
+                                   height: safe.top + (isPad ? 24 : 68))
+        applyBlurMask(to: statusFrost, holdUntil: max(0, safe.top - (isPad ? 6 : 18)))
         CATransaction.commit()
 
         let previousTop = collection.contentInset.top, atTop = collection.contentOffset.y <= -collection.contentInset.top + 1
@@ -351,12 +354,12 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             let calendar = Calendar.current
             var previous: Date?
             let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "zh_CN")
-            formatter.dateFormat = "yyyy-MM-dd EEEE"
+            formatter.locale = Strings.locale
+            formatter.setLocalizedDateFormatFromTemplate("yMdEEEE")
             for (index, item) in shown.enumerated() {
                 let day = item.creationDate.map { calendar.startOfDay(for: $0) }
                 if index == 0 || day != previous {
-                    if let day = day { days[index] = calendar.isDateInToday(day) ? "今天" : calendar.isDateInYesterday(day) ? "昨天" : formatter.string(from: day) }
+                    if let day = day { days[index] = calendar.isDateInToday(day) ? Strings.text("今天", "Today", "今日", "今天") : calendar.isDateInYesterday(day) ? Strings.text("昨天", "Yesterday", "昨日", "昨天") : formatter.string(from: day) }
                     else { days[index] = "拍摄日期未知" }
                 }
                 previous = day
@@ -364,7 +367,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
         layout.dayStarts = days
         layout.ratios = shown.map { CGFloat(max(1, $0.pixelWidth)) / CGFloat(max(1, $0.pixelHeight)) }
-        titleLabel.text = ["all": Strings.text("图库", "Library", "ライブラリ", "圖庫"), "photos": Strings.photos, "videos": Strings.videos, "favorite": Strings.text("喜爱", "Favorites", "お気に入り", "喜愛"), "star": Strings.text("排行榜", "Ranking", "ランキング", "排行榜")][filter]
+        titleLabel.text = ["all": Strings.text("图库", "Library", "ライブラリ", "圖庫"), "photos": Strings.photos, "videos": Strings.videos, "favorite": Strings.text("喜爱", "Favorites", "お気に入り", "喜愛"), "star": Strings.text("排行榜", "Ranking", "ランキング", Strings.text("排行榜", "Ranking", "ランキング", "排行榜"))][filter]
         selected193.formIntersection(Set(shown.map(\.localIdentifier)))
         collection.reloadData(); selectionHeader193(); updatePreviews()
     }
@@ -501,7 +504,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private func updateScrollRail193() {
         let span = scrollSpan193, height = scrollRail.bounds.height
         scrollRail.isHidden = span <= 1 || height < 48
-        guard !scrollRail.isHidden else { scrollDate.isHidden = true; return }
+        guard !scrollRail.isHidden else { scrollDateMaterial.isHidden = true; return }
         let thumbHeight: CGFloat = min(height, 48)
         let top = collection.contentOffset.y + collection.contentInset.top
         let fraction = min(1, max(0, top / span))
@@ -509,17 +512,19 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         scrollThumb.bounds = CGRect(x: 0, y: 0, width: 28, height: thumbHeight)
         scrollThumb.center = CGPoint(x: 17, y: y + thumbHeight / 2)
         scrollGrip.frame = scrollThumb.bounds
-        if !scrollDate.isHidden {
+        if !scrollDateMaterial.isHidden {
+            if scrollDateFormatter.locale != Strings.locale { scrollDateFormatter.locale = Strings.locale }
             let item = collection.indexPathsForVisibleItems
                 .filter { shown.indices.contains($0.item) }
                 .sorted()
                 .first { (layout.layoutAttributesForItem(at: $0)?.frame.maxY ?? 0) > top }
             let date = item.flatMap { shown[$0.item].creationDate }
-            scrollDate.text = date.map { scrollDateFormatter.string(from: $0) } ?? "拍摄时间未知"
+            scrollDate.text = date.map { scrollDateFormatter.string(from: $0) } ?? Strings.text("拍摄时间未知", "Capture time unknown", "撮影日時不明", "拍攝時間未知")
             let centerY = min(height - 16, max(16, y + thumbHeight / 2))
             let width = max(1, min(200, scrollRail.frame.minX - 16))
-            scrollDate.frame = CGRect(x: scrollRail.frame.minX - width - 4,
+            scrollDateMaterial.frame = CGRect(x: scrollRail.frame.minX - width - 4,
                                       y: scrollRail.frame.minY + centerY - 16, width: width, height: 32)
+            scrollDate.frame = scrollDateMaterial.bounds.insetBy(dx: 8, dy: 0)
         }
     }
     @objc private func scrubGallery193(_ gesture: UIPanGestureRecognizer) {
@@ -532,7 +537,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
         setRailDragging193(moving)
         guard moving else {
-            scrollDate.isHidden = true
+            scrollDateMaterial.isHidden = true
             if wasDragging {
                 GalleryWorkBudget.prioritizeInteraction(for: 1.5)
                 collection.layoutIfNeeded()
@@ -554,7 +559,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let half = scrollThumb.bounds.height / 2
         let y = gesture.location(in: scrollRail).y
         let fraction = min(1, max(0, (y - half) / max(1, scrollRail.bounds.height - 2 * half)))
-        scrollDate.isHidden = false
+        scrollDateMaterial.isHidden = false
         collection.setContentOffset(CGPoint(x: collection.contentOffset.x, y: fraction * scrollSpan193 - collection.contentInset.top), animated: false)
         updateScrollRail193()
     }
@@ -676,33 +681,33 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             }
         }
 
-        let sizes = UIMenu(title: "片源大小", image: UIImage(systemName: "arrow.up.left.and.arrow.down.right"), children:
+        let sizes = UIMenu(title: Strings.text("片源大小", "Thumbnail size", "サムネイルサイズ", "縮圖大小"), image: UIImage(systemName: "arrow.up.left.and.arrow.down.right"), children:
             zip(GalleryRules122.gallerySizes, GalleryRules122.gallerySizeTitles).map { size, title in
                 action(title, "square.grid.2x2", p.sizePreset == size) { $0.gallerySize122 = size }
             })
-        let sorting = UIMenu(title: "排序", image: UIImage(systemName: "arrow.up.arrow.down"), children:
+        let sorting = UIMenu(title: Strings.text("排序", "Sort", "並べ替え", "排序"), image: UIImage(systemName: "arrow.up.arrow.down"), children:
             sortingTitles.enumerated().map { i, title in
                 action(title, i == 2 ? "eye" : "calendar", (p.sortGallery199 ?? 0) == i) { $0.sortGallery199 = i }
             })
-        let toggles = UIMenu(title: "显示", image: UIImage(systemName: "slider.horizontal.3"), children: [
-            action("按拍摄日期分组", "calendar", (p.groupDates199 ?? true) && (p.sortGallery199 ?? 0) < 2) {
+        let toggles = UIMenu(title: Strings.text("显示", "Display", "表示", "顯示"), image: UIImage(systemName: "slider.horizontal.3"), children: [
+            action(Strings.text("按拍摄日期分组", "Group by capture date", "撮影日でグループ化", "依拍攝日期分組"), "calendar", (p.groupDates199 ?? true) && (p.sortGallery199 ?? 0) < 2) {
                 let nonDateOrder = ($0.sortGallery199 ?? 0) >= 2
                 $0.groupDates199 = !($0.groupDates199 ?? true) || nonDateOrder
                 if nonDateOrder { $0.sortGallery199 = 0 }
             },
-            action("1:1 方形缩略图", "square", p.squareTiles) { $0.squareTiles193 = !$0.squareTiles },
-            action("方形卡片保留圆角", "app", p.roundedSquare) { $0.roundedSquare193 = !$0.roundedSquare },
-            action("显示视频时长", "timer", p.showDuration) { $0.showDuration.toggle() },
-            action("显示观看次数", "eye", p.showViews) { $0.showViews.toggle() },
-            action("实时视频预览", "play.rectangle", p.previewVideos) { $0.previewVideos.toggle() }
+            action(Strings.text("1:1 方形缩略图", "Square thumbnails", "正方形のサムネイル", "正方形縮圖"), "square", p.squareTiles) { $0.squareTiles193 = !$0.squareTiles },
+            action(Strings.text("方形卡片保留圆角", "Round square thumbnail corners", "正方形の角を丸める", "正方形縮圖保留圓角"), "app", p.roundedSquare) { $0.roundedSquare193 = !$0.roundedSquare },
+            action(Strings.text("显示视频时长", "Show video duration", "動画の長さを表示", "顯示影片時長"), "timer", p.showDuration) { $0.showDuration.toggle() },
+            action(Strings.text("显示观看次数", "Show view counts", "閲覧回数を表示", "顯示觀看次數"), "eye", p.showViews) { $0.showViews.toggle() },
+            action(Strings.text("实时视频预览", "Live video previews", "動画のライブプレビュー", "即時影片預覽"), "play.rectangle", p.previewVideos) { $0.previewVideos.toggle() }
         ])
-        let selection = UIAction(title: "多选项目", image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.beginSelection193() }
+        let selection = UIAction(title: Strings.text("多选项目", "Select items", "項目を選択", "多選項目"), image: UIImage(systemName: "checkmark.circle")) { [weak self] _ in self?.beginSelection193() }
         return [sizes, sorting, toggles, selection]
     }
 
     @objc private func chooseMode() {
         if selecting193 { selected193 = selected193.count == shown.count ? [] : Set(shown.map(\.localIdentifier)); collection.reloadData(); selectionHeader193(); return }
-        let alert = UIAlertController(title: "排布与显示", message: nil, preferredStyle: .actionSheet)
+        let alert = UIAlertController(title: Strings.text("排布与显示", "Layout and display", "配置と表示", "排列與顯示"), message: nil, preferredStyle: .actionSheet)
         let p = storage.state.settings
         func add(_ title: String, _ selected: Bool, _ change: @escaping (inout Preferences) -> Void) {
             alert.addAction(UIAlertAction(title: (selected ? "✓  " : "") + title, style: .default) { [weak self] _ in
@@ -719,16 +724,16 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             })
         }
 
-        add("按拍摄日期分组", (p.groupDates199 ?? true) && (p.sortGallery199 ?? 0) < 2) {
+        add(Strings.text("按拍摄日期分组", "Group by capture date", "撮影日でグループ化", "依拍攝日期分組"), (p.groupDates199 ?? true) && (p.sortGallery199 ?? 0) < 2) {
             let nonDateOrder = ($0.sortGallery199 ?? 0) >= 2
             $0.groupDates199 = !($0.groupDates199 ?? true) || nonDateOrder
             if nonDateOrder { $0.sortGallery199 = 0 }
         }
-        add("1:1 方形缩略图", p.squareTiles) { $0.squareTiles193 = !$0.squareTiles }
-        add("方形卡片保留圆角", p.roundedSquare) { $0.roundedSquare193 = !$0.roundedSquare }
-        add("显示视频时长", p.showDuration) { $0.showDuration.toggle() }
-        add("显示观看次数", p.showViews) { $0.showViews.toggle() }
-        add("实时视频预览", p.previewVideos) { $0.previewVideos.toggle() }
+        add(Strings.text("1:1 方形缩略图", "Square thumbnails", "正方形のサムネイル", "正方形縮圖"), p.squareTiles) { $0.squareTiles193 = !$0.squareTiles }
+        add(Strings.text("方形卡片保留圆角", "Round square thumbnail corners", "正方形の角を丸める", "正方形縮圖保留圓角"), p.roundedSquare) { $0.roundedSquare193 = !$0.roundedSquare }
+        add(Strings.text("显示视频时长", "Show video duration", "動画の長さを表示", "顯示影片時長"), p.showDuration) { $0.showDuration.toggle() }
+        add(Strings.text("显示观看次数", "Show view counts", "閲覧回数を表示", "顯示觀看次數"), p.showViews) { $0.showViews.toggle() }
+        add(Strings.text("实时视频预览", "Live video previews", "動画のライブプレビュー", "即時影片預覽"), p.previewVideos) { $0.previewVideos.toggle() }
         for (index, title) in sortingTitles.enumerated() {
             add(title, (p.sortGallery199 ?? 0) == index) { $0.sortGallery199 = index }
         }
@@ -868,7 +873,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         if sidebar193 != nil { dismissSidebar193(); return }
         let privateMode = storage.envelope.privateMode
         let pages = [("all", Strings.all, "square.grid.2x2"), ("photos", Strings.photos, "photo"),
-                     ("videos", Strings.videos, "video"), ("favorite", "喜爱", "heart"), ("star", "排行榜", "chart.bar")]
+                     ("videos", Strings.videos, "video"), ("favorite", Strings.text("喜爱", "Favorites", "お気に入り", "喜愛"), "heart"), ("star", Strings.text("排行榜", "Ranking", "ランキング", "排行榜"), "chart.bar")]
         sidebarRows193 = pages.map { id, label, icon in
             (label, icon, { [weak self] in self?.filter = id; self?.reload() })
         }
@@ -890,8 +895,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             sidebarRows193.append(("锁定 Private", "lock", { [weak self] in self?.locked?() }))
         } else {
             #if !NOCTURNE_LEGACY
-            sidebarRows193.append(("打开 Private", "lock.shield", { [weak self] in self?.openPrivate193?() }))
-            sidebarRows193.append(("重复与相似项目", "square.on.square", { [weak self] in
+            sidebarRows193.append((Strings.text("打开 Private", "Open Private", "Privateを開く", "開啟 Private"), "lock.shield", { [weak self] in self?.openPrivate193?() }))
+            sidebarRows193.append((Strings.text("重复与相似项目", "Duplicates and similar items", "重複項目と類似項目", "重複與相似項目"), "square.on.square", { [weak self] in
                 guard let self = self, let lease = try? self.storage.resourceLease193() else { return }
                 self.repository.requestAccess { [weak self] allowed in
                     guard let self = self, self.view.window != nil, self.presentedViewController == nil,
@@ -902,24 +907,24 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                     self.presentSubpage(navigation)
                 }
             }))
-            sidebarRows193.append(("手机相册同步", "iphone.and.arrow.forward", { [weak self] in
+            sidebarRows193.append((Strings.text("手机相册同步", "Photo library sync", "フォトライブラリの同期", "手機相簿同步"), "iphone.and.arrow.forward", { [weak self] in
                 guard let self = self else { return }
                 let navigation = GallerySubpageNavigation(rootViewController: AppleAlbumSyncController(storage: self.storage))
                 self.presentSubpage(navigation)
             }))
             #endif
-            sidebarRows193.append(("软件更新", "arrow.down.circle", { [weak self] in
+            sidebarRows193.append((Strings.text("软件更新", "Software Update", "ソフトウェアアップデート", "軟體更新"), "arrow.down.circle", { [weak self] in
                 let navigation = GallerySubpageNavigation(rootViewController: AppleUpdateController())
                 self?.presentSubpage(navigation)
             }))
         }
-        sidebarRows193.append(("浏览器", "globe", { [weak self] in self?.openBrowser() }))
+        sidebarRows193.append((Strings.text("浏览器", "Browser", "ブラウザ", "瀏覽器"), "globe", { [weak self] in self?.openBrowser() }))
         sidebarRows193.append((Strings.settings, "gearshape", { [weak self] in self?.openSettings193() }))
         let overlay = UIView(frame: view.bounds)
         let scrim = UIControl(frame: foreground.bounds)
         scrim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         scrim.backgroundColor = UIColor.black.withAlphaComponent(dark ? 0.16 : 0.06)
-        scrim.accessibilityLabel = "关闭导航"
+        scrim.accessibilityLabel = Strings.text("关闭导航", "Close navigation", "ナビゲーションを閉じる", "關閉導覽")
         scrim.addTarget(self, action: #selector(dismissSidebar193), for: .touchUpInside)
         let surface = UIView(frame: CGRect(x: 0, y: 0, width: drawerWidth193, height: view.bounds.height))
         surface.backgroundColor = Theme.background(dark)
@@ -994,7 +999,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             let icon = UIImageView()
             if #available(iOS 13, *) { icon.image = UIImage(systemName: row.1) }
             icon.contentMode = .center
-            icon.tintColor = .label
+            icon.tintColor = row.1 == "arrow.down.circle" ? Theme.accent(storage.state.settings.accentHex) : .label
             icon.widthAnchor.constraint(equalToConstant: 28).isActive = true
             let label = UILabel()
             label.text = row.0

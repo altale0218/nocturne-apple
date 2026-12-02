@@ -124,9 +124,15 @@ final class SessionClock {
     }
 }
 enum Release {
-    static let history = "Nocturne 1.5.60\n全屏查看时移除顶部模糊和留白，改善 iPad 顶部模糊。\n\nNocturne 1.5.59\n设置采用系统胶囊开关，保留实时玻璃反馈。\n\nNocturne 1.5.58\n修正 iPad 顶部模糊范围并补齐设置语言。\n\nNocturne 1.5.57\n修复状态栏和查看器配色，恢复 iPad 软件更新图标，降低播放和菜单的后台开销。\n\nNocturne 1.5.56\n优化浏览器边缘与工具栏，更新同步底栏。\n\nNocturne 1.5.41\n增加 Android 原件备份核验。\n\nNocturne 1.5.40\n按实际文件盘点实况归档，并可联网回读相册。\n\nNocturne 1.5.39\n修复设置页的编译兼容性。\n\nNocturne 1.5.38\n加入实况原件归档释放和 20 秒灵动岛测试。软件更新移至图库侧栏。\n\nNocturne 1.5.37\n优先加载屏上缩略图，修正换页闪屏，加入实时活动开关。\n\nNocturne 1.5.36\n双向累计同步进度、查重诊断、存储明细和重签更新校验。\n\nNocturne 1.5.35\n原件核验、查看器和图库快滚改进。\n\nNocturne 1.5.34\n双向查重报告、图库快滚和 Private 转入改进。\n\nNocturne 1.5.33\n优化查看器滑动、实况按钮和设置搜索。\n\nNocturne 1.5.32\n加入 iOS 软件更新和长按菜单。\n\nNocturne 1.5.31\n普通相册先按原件查重、测速并确认，缩小图库间距。\n\nNocturne 1.5.30\n区分配对和连接页，显示传输失败阶段，补齐更新历史。\n\nNocturne 1.5.29\n已配对设备断线后在相同范围内重连，精简设备选择。\n\nNocturne 1.5.28\n分别核验每次 Android 配对连接，区分身份不一致的阶段。\n\nNocturne 1.5.27\n为附近设备提供独立配对卡片，加入崩溃报告上传。\n\nNocturne 1.5.26\n显示 Android 拒绝配对的具体原因。\n\nNocturne 1.5.25\n图库子页面改用横向转场，并显示配对失败阶段。\n\nNocturne 1.5.24\n细化连接与配对诊断，调整图库交互。\n\nNocturne 1.5.23\n调整图库手势、导航与同步界面。\n\nNocturne 1.5.22\n与 Android 对齐部分图库设置和 Private 功能。\n\nNocturne 1.5.21\n加入同步实时活动，连接时核对普通图库范围。\n\nNocturne 1.5.20\n调整查看器，验证整库同步连接。\n\nNocturne 1.5.19\n调整查看器手势、菜单锚点和预览条拖动。\n\nNocturne 1.5.18\n支持接收 Android 普通图库，调整 Apple 图库控件。\n\nNocturne 1.5.17\n直接进入普通图库，调整图库、查看器和同步。\n\nNocturne 1.5.16\n建立 Apple 客户端源码基线。"
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.61"
-    static var notes: String { "Nocturne \(version) · Apple 开发预览\n\niPad 查看器顶部使用跟随当前照片的渐变高斯模糊，减淡状态栏底色。对齐 Android 和 Windows 的相似视频时长容差。同步预览先检查对端项目对应的已确认删除记录，避免把仍保留的另一份相同原件误当成该项目。" }
+    static let history = "Nocturne 1.5.61\n减轻 iPad 查看器状态栏遮色，对齐相似视频时长容差和同步删除记录的核对顺序。\n\nNocturne 1.5.60\n全屏查看时移除顶部模糊和留白，改善 iPad 顶部模糊。\n\nNocturne 1.5.59\n设置采用系统胶囊开关，保留实时玻璃反馈。\n\nNocturne 1.5.58\n修正 iPad 顶部模糊范围并补齐设置语言。\n\nNocturne 1.5.57\n修复状态栏和查看器配色，恢复 iPad 软件更新图标，降低播放和菜单的后台开销。\n\nNocturne 1.5.56\n优化浏览器边缘与工具栏，更新同步底栏。\n\nNocturne 1.5.41\n增加 Android 原件备份核验。\n\nNocturne 1.5.40\n按实际文件盘点实况归档，并可联网回读相册。\n\nNocturne 1.5.39\n修复设置页的编译兼容性。\n\nNocturne 1.5.38\n加入实况原件归档释放和 20 秒灵动岛测试。软件更新移至图库侧栏。\n\nNocturne 1.5.37\n优先加载屏上缩略图，修正换页闪屏，加入实时活动开关。\n\nNocturne 1.5.36\n双向累计同步进度、查重诊断、存储明细和重签更新校验。\n\nNocturne 1.5.35\n原件核验、查看器和图库快滚改进。\n\nNocturne 1.5.34\n双向查重报告、图库快滚和 Private 转入改进。\n\nNocturne 1.5.33\n优化查看器滑动、实况按钮和设置搜索。\n\nNocturne 1.5.32\n加入 iOS 软件更新和长按菜单。\n\nNocturne 1.5.31\n普通相册先按原件查重、测速并确认，缩小图库间距。\n\nNocturne 1.5.30\n区分配对和连接页，显示传输失败阶段，补齐更新历史。\n\nNocturne 1.5.29\n已配对设备断线后在相同范围内重连，精简设备选择。\n\nNocturne 1.5.28\n分别核验每次 Android 配对连接，区分身份不一致的阶段。\n\nNocturne 1.5.27\n为附近设备提供独立配对卡片，加入崩溃报告上传。\n\nNocturne 1.5.26\n显示 Android 拒绝配对的具体原因。\n\nNocturne 1.5.25\n图库子页面改用横向转场，并显示配对失败阶段。\n\nNocturne 1.5.24\n细化连接与配对诊断，调整图库交互。\n\nNocturne 1.5.23\n调整图库手势、导航与同步界面。\n\nNocturne 1.5.22\n与 Android 对齐部分图库设置和 Private 功能。\n\nNocturne 1.5.21\n加入同步实时活动，连接时核对普通图库范围。\n\nNocturne 1.5.20\n调整查看器，验证整库同步连接。\n\nNocturne 1.5.19\n调整查看器手势、菜单锚点和预览条拖动。\n\nNocturne 1.5.18\n支持接收 Android 普通图库，调整 Apple 图库控件。\n\nNocturne 1.5.17\n直接进入普通图库，调整图库、查看器和同步。\n\nNocturne 1.5.16\n建立 Apple 客户端源码基线。"
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.62"
+    static var notes: String {
+        "Nocturne \(version)\n\n" + Strings.text(
+            "补齐图库菜单、日期分组、相册同步主要界面和软件更新页的翻译。软件更新图标使用主题色，快滚拍摄时间采用系统玻璃，图库顶部减轻材质着色。查看器仅在照片放大且触及状态栏时应用顶部系统模糊，全屏时直接显示照片。",
+            "Localized gallery menus, date groups, key photo sync controls and the software update page. Update icons use the accent color, the scrollbar date uses system glass, and the gallery top uses a lighter material. The viewer blurs the top only when a zoomed photo reaches the status area outside fullscreen.",
+            "ギャラリーメニュー、日付別グループ、写真同期とソフトウェア更新の主要項目を翻訳しました。更新アイコンにアクセント色を適用し、日付の吹き出しにシステムのガラス効果を使用します。ビューア上部は全画面以外で拡大した写真がステータスバーに届いた場合だけぼかします。",
+            "補齊圖庫選單、日期分組、相簿同步主要介面與軟體更新頁的翻譯。軟體更新圖示使用主題色，快捲拍攝時間採用系統玻璃，圖庫頂端減輕材質著色。檢視器僅在放大照片觸及狀態列且未進入全螢幕時套用頂端系統模糊。")
+    }
 }
 enum Strings {
     static var language: String {
@@ -136,6 +142,7 @@ enum Strings {
     static func text(_ chinese: String, _ english: String, _ japanese: String, _ traditional: String) -> String {
         switch language { case "en": return english; case "ja": return japanese; case "zh-Hant": return traditional; default: return chinese }
     }
+    static var locale: Locale { Locale(identifier: language) }
     static var all: String { text("全部影像", "All media", "すべて", "全部影像") }
     static var photos: String { text("图片", "Photos", "写真", "圖片") }
     static var videos: String { text("视频", "Videos", "動画", "影片") }
