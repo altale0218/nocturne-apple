@@ -1364,7 +1364,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         task {
             let session = AppleAlbumSession(storage: self.storage, lease: try self.storage.resourceLease193())
             var settings = try session.settings()
-            self.status.text = "正在核对 Android 身份…"
+            self.status.text = Strings.text("正在核对 Android 身份…", "Checking the Android device identity…", "Android デバイスの識別情報を確認中…", "正在核對 Android 裝置身分…")
             let endpoint: (String, AppleSyncTransport.Identity)
             if let expectedPeerID {
                 guard let stored = settings.trustedPeers.first(where: { $0.id == expectedPeerID }) else {
@@ -1440,13 +1440,13 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             let session = AppleAlbumSession(storage: self.storage, lease: try self.storage.resourceLease193())
             var settings = try session.settings()
             self.pairingStep = "连接 Android（TCP / TLS）"
-            self.status.text = "正在连接 Android…"
+            self.status.text = Strings.text("正在连接 Android…", "Connecting to Android…", "Android に接続中…", "正在連線到 Android…")
             let remote = try await AppleSyncTransport.probe(address: ip, onSecureConnection: {
                 self.pairingStep = "读取 Android 设备身份"
-                self.status.text = "安全连接已建立，正在读取设备身份…"
+                self.status.text = Strings.text("安全连接已建立，正在读取设备身份…", "Secure connection established. Reading device identity…", "安全な接続が確立されました。デバイスを確認中…", "安全連線已建立，正在讀取裝置身分…")
             })
             self.pairingStep = "等待 Android 显示六位码"
-            self.status.text = "设备身份已核对，正在请求配对码…"
+            self.status.text = Strings.text("设备身份已核对，正在请求配对码…", "Device identity verified. Requesting a pairing code…", "デバイスを確認しました。ペアリングコードを要求中…", "裝置身分已核對，正在要求配對碼…")
             let local = try session.local(settings)
             let peer = try await AppleSyncTransport.pair(address: ip, remote: remote, local: local, confirm: { name, code in
                 await self.enterCode(name: name, expected: code)
@@ -1470,7 +1470,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             let dialog = UIAlertController(title: "输入同步连接码", message: "请输入 \(name) 上显示的六位数字。",
                                            preferredStyle: .alert)
             pairingStep = "确认六位码并保存配对"
-            status.text = "等待确认配对码。"
+            status.text = Strings.text("等待确认配对码。", "Waiting for pairing code confirmation.", "ペアリングコードの確認を待っています。", "等待確認配對碼。")
             dialog.addTextField {
                 $0.keyboardType = .numberPad
                 $0.textContentType = .oneTimeCode
@@ -1671,7 +1671,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         guard localNetworkAvailable != false else { return }
         let resume = resumeDeviceAddress == ip && verifiedPeerID != nil
         guard resume || (verifiedAddress == ip && canReceiveOrdinaryLibrary) else {
-            status.text = "请先连接支持整库同步的设备。"
+            status.text = Strings.text("请先连接支持整库同步的设备。", "Connect to a device that supports library sync.", "ライブラリ同期に対応したデバイスに接続してください。", "請先連線到支援整個圖庫同步的裝置。")
             return
         }
         task(keepsScreenAwake: true) {
@@ -1688,7 +1688,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             let peer = try paired.connect(address: endpoint)
             let authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard authorization == .authorized else {
-                self.status.text = "整库同步需要完整照片权限。请在 iOS 设置中允许 Nocturne 访问全部照片。"
+                self.status.text = Strings.text("整库同步需要完整照片权限。请在 iOS 设置中允许 Nocturne 访问全部照片。", "Library sync requires full Photos access. In iOS Settings, allow Nocturne to access all photos.", "ライブラリ同期には写真へのフルアクセスが必要です。iOS の設定で Nocturne にすべての写真へのアクセスを許可してください。", "同步整個圖庫需要完整照片權限。請在 iOS 設定允許 Nocturne 取用所有照片。")
                 return
             }
             try Task.checkCancellation()
@@ -1779,12 +1779,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             case .dns(let code):
                 status.text = "配对地址解析失败（\(code)）。"
             @unknown default:
-                status.text = "配对网络连接失败。"
+                status.text = Strings.text("配对网络连接失败。", "Could not connect to pair the devices.", "ペアリング時の接続に失敗しました。", "配對網路連線失敗。")
             }
             return
         }
         switch error {
-        case AppleSyncTransport.Failure.address: status.text = "请输入同一局域网内 Android 的 IP 地址。"
+        case AppleSyncTransport.Failure.address: status.text = Strings.text("请输入同一局域网内 Android 的 IP 地址。", "Enter the Android device's IP address on this network.", "同じ LAN 上にある Android の IP アドレスを入力してください。", "請輸入同一區域網路內 Android 的 IP 位址。")
         case AppleSyncTransport.Failure.certificate:
             verifiedAddress = nil
             switchDevicePage()

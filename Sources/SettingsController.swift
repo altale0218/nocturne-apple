@@ -954,7 +954,7 @@ private enum AppleUpdateNetwork {
         let installed = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
         let targets = AppleUpdateSource(rawValue: source).map { [$0] } ?? AppleUpdateSource.allCases
         local = nil; offer = nil; spinning = true
-        status = targets.count > 1 ? "正在检查 Cloudflare、Gitee 和 GitHub…" : "正在通过 \(targets[0].label) 检查更新…"
+        status = targets.count > 1 ? Strings.text("正在检查 Cloudflare、Gitee 和 GitHub…", "Checking Cloudflare, Gitee, and GitHub…", "Cloudflare、Gitee、GitHub を確認中…", "正在檢查 Cloudflare、Gitee 和 GitHub…") : "正在通过 \(targets[0].label) 检查更新…"
         tableView.reloadData()
         active = Task { [weak self] in
             await withTaskGroup(of: Result.self) { group in
@@ -1004,16 +1004,16 @@ private enum AppleUpdateNetwork {
     private func download(_ chosen: (AppleUpdateNetwork.Offer, AppleUpdateSource)) {
         active?.cancel(); generation += 1
         let attempt = generation
-        downloading = true; spinning = true; status = "正在下载并校验安装包…"; tableView.reloadData()
+        downloading = true; spinning = true; status = Strings.text("正在下载并校验安装包…", "Downloading and verifying the installation package…", "インストールパッケージをダウンロードして検証中…", "正在下載並驗證安裝套件…"); tableView.reloadData()
         active = Task { [weak self] in
             do {
                 let url = try await AppleUpdateNetwork.save(chosen.0, source: chosen.1)
                 guard let self, self.generation == attempt, !Task.isCancelled else { return }
                 self.local = url
-                self.status = "安装包已校验，可存入「文件」"
+                self.status = Strings.text("安装包已校验，可存入「文件」", "Package verified. You can save it to Files.", "検証が完了しました。「ファイル」に保存できます。", "安裝套件已驗證，可存入「檔案」")
             } catch {
                 guard let self, self.generation == attempt, !Task.isCancelled else { return }
-                self.status = "下载或校验失败，请重新检查更新"
+                self.status = Strings.text("下载或校验失败，请重新检查更新", "Download or verification failed. Check for updates again.", "ダウンロードまたは検証に失敗しました。アップデートを再確認してください。", "下載或驗證失敗，請重新檢查更新")
             }
             guard let self, self.generation == attempt, !Task.isCancelled else { return }
             self.downloading = false; self.spinning = false; self.tableView.reloadData()

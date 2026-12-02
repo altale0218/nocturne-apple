@@ -114,7 +114,7 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
         note.font = .systemFont(ofSize: 12); note.textColor = .secondaryLabel; note.numberOfLines = 0; note.textAlignment = .center
         note.text = text("网址或搜索后才联网。图库不传递照片、视频或密码。网页会收到网址、搜索词与连接信息。网页会话不持久化；你访问的页面标题、网址与收藏另外保存在应用加密资料库中，可清除历史记录。", "Network navigation starts after address or search submission. No gallery photos, videos or passwords are forwarded. Sites receive the URL, search terms and connection information. Nonpersistent web sessions use system WebKit storage, not the Private gallery cipher.", "アドレスや検索の送信後に接続します。写真・動画・パスワードは渡しません。URL・検索語・接続情報はサイトへ送信されます。非永続セッションはシステム WebKit が管理し、Private 写真の暗号化とは別です。", "輸入網址或搜尋後才連線，不傳送照片、影片或密碼。網站會收到網址、搜尋詞與連線資訊。非持久網頁工作階段由系統 WebKit 管理，並非 Private 圖庫快取加密。")
         home.addArrangedSubview(note)
-        let favorites = UIButton(type: .system); favorites.setTitle("收藏夹 · 快速访问", for: .normal); favorites.addTarget(self, action: #selector(favorites193), for: .touchUpInside)
+        let favorites = UIButton(type: .system); favorites.setTitle(Strings.text("收藏夹 · 快速访问", "Bookmarks · Quick Access", "ブックマーク · クイックアクセス", "收藏夾 · 快速存取"), for: .normal); favorites.addTarget(self, action: #selector(favorites193), for: .touchUpInside)
         favorites.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true; home.addArrangedSubview(favorites)
         homeScroll.addSubview(home)
         host.addSubview(homeScroll)
@@ -347,7 +347,7 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
             refreshTabs()
         }
         if let url = webView.url, WebPolicy123.allowed(url) {
-            let entry = BrowserEntry193(url: url.absoluteString, title: String((webView.title ?? url.host ?? "网页").prefix(200)), visited: Date())
+            let entry = BrowserEntry193(url: url.absoluteString, title: String((webView.title ?? url.host ?? Strings.text("网页", "Web page", "ウェブページ", "網頁")).prefix(200)), visited: Date())
             records193.remember(entry)
         }
     }
@@ -432,7 +432,7 @@ final class BrowserController: UIViewController, UITextFieldDelegate, WKNavigati
 
     private func bookmark() {
         guard let page = current, let url = page.url, WebPolicy123.allowed(url) else { return }
-        records193.favorite(BrowserEntry193(url: url.absoluteString, title: String((page.title ?? url.host ?? "网页").prefix(200)), visited: Date()))
+        records193.favorite(BrowserEntry193(url: url.absoluteString, title: String((page.title ?? url.host ?? Strings.text("网页", "Web page", "ウェブページ", "網頁")).prefix(200)), visited: Date()))
     }
 
     private func findOnPage() {
@@ -589,7 +589,7 @@ private final class BrowserLibrary193: UITableViewController, UISearchResultsUpd
         navigationItem.hidesSearchBarWhenScrolling = false
         definesPresentationContext = true
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(close))
-        if !favorites { navigationItem.rightBarButtonItem = UIBarButtonItem(title: "清除", style: .plain, target: self, action: #selector(clear)) }
+        if !favorites { navigationItem.rightBarButtonItem = UIBarButtonItem(title: Strings.text("清除", "Clear", "消去", "清除"), style: .plain, target: self, action: #selector(clear)) }
         updateSearchResults(for: search)
     }
 
@@ -619,19 +619,19 @@ private final class BrowserLibrary193: UITableViewController, UISearchResultsUpd
     }
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
         guard !favorites else { return nil }; let entry = filtered[indexPath.row]
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: [UIAction(title: "添加收藏夹", image: UIImage(systemName: "star")) { _ in self.records.favorite(entry) { result in self.result193(result, success: "已加入收藏夹") } }]) }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: [UIAction(title: Strings.text("添加收藏夹", "Add to Bookmarks", "ブックマークに追加", "加入收藏夾"), image: UIImage(systemName: "star")) { _ in self.records.favorite(entry) { result in self.result193(result, success: Strings.text("已加入收藏夹", "Added to Bookmarks", "ブックマークに追加しました", "已加入收藏夾")) } }]) }
     }
     private func result193(_ result: Result<Void, Error>, success: String) {
         let title: String
-        switch result { case .success: title = success; case .failure: title = "记录保存失败，请确认应用仍处于解锁状态。" }
+        switch result { case .success: title = success; case .failure: title = Strings.text("记录保存失败，请确认应用仍处于解锁状态。", "Could not save. Keep the app unlocked and try again.", "保存できませんでした。アプリのロックを解除して再試行してください。", "無法儲存，請確認應用程式仍處於解鎖狀態。") }
         guard !title.isEmpty, view.window != nil else { return }
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert); alert.addAction(UIAlertAction(title: "好", style: .default)); present(alert, animated: true)
+        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert); alert.addAction(UIAlertAction(title: Strings.text("好", "OK", "OK", "好"), style: .default)); present(alert, animated: true)
     }
     @objc private func close() { dismiss(animated: true) }
     @objc private func clear() {
-        let alert = UIAlertController(title: "清除浏览历史？", message: "收藏夹与网页当前会话保留。", preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "清除", style: .destructive) { _ in self.records.clear { result in
+        let alert = UIAlertController(title: Strings.text("清除浏览历史？", "Clear browsing history?", "閲覧履歴を消去しますか？", "清除瀏覽記錄？"), message: Strings.text("收藏夹与网页当前会话保留。", "Bookmarks and the current web session are kept.", "ブックマークと現在のウェブセッションは保持されます。", "保留收藏夾和目前的網頁工作階段。"), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: Strings.text("取消", "Cancel", "キャンセル", "取消"), style: .cancel))
+        alert.addAction(UIAlertAction(title: Strings.text("清除", "Clear", "消去", "清除"), style: .destructive) { _ in self.records.clear { result in
             if case .success = result { self.entries = []; self.updateSearchResults(for: self.search) }
             else { self.result193(result, success: "") }
         } })
