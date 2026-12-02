@@ -2,12 +2,24 @@ import UIKit
 import CryptoKit
 import Security
 
+extension UISwitch {
+    static func settingsToggle(isOn: Bool, tint: UIColor? = nil) -> UISwitch {
+        let control = UISwitch()
+        if #available(iOS 14, *) { control.preferredStyle = .sliding }
+        control.onTintColor = tint
+        control.isOn = isOn
+        control.sizeToFit()
+        return control
+    }
+}
+
 final class SettingsController: UITableViewController, UIAdaptivePresentationControllerDelegate, UISearchResultsUpdating, UISearchControllerDelegate {
     let storage: SecureStorage
     var changed: (() -> Void)?, modeChanged: (() -> Void)?
     private var sections: [[String]] = []
     private var titles: [String] = []
     private var pendingGalleryRefresh = false
+    private var switchSave: DispatchWorkItem?
     private var query = ""
     private var searchRefresh: DispatchWorkItem?
     private var changingPassword = false
@@ -194,12 +206,14 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
         }
         #endif
         if let value = switchValue {
-            let toggle = (cell.accessoryView as? UISwitch) ?? UISwitch()
+            let tint = Theme.accent(p.accentHex)
+            let toggle = (cell.accessoryView as? UISwitch) ?? .settingsToggle(isOn: value, tint: tint)
+            cell.clipsToBounds = false
             toggle.removeTarget(self, action: #selector(toggled(_:)), for: .valueChanged)
             toggle.accessibilityIdentifier = id
             toggle.accessibilityLabel = cell.textLabel?.text
-            toggle.onTintColor = Theme.accent(p.accentHex)
-            toggle.setOn(value, animated: false)
+            if toggle.onTintColor != tint { toggle.onTintColor = tint }
+            if toggle.isOn != value { toggle.setOn(value, animated: false) }
             toggle.addTarget(self, action: #selector(toggled(_:)), for: .valueChanged)
             cell.accessoryType = .none
             cell.accessoryView = toggle
@@ -309,7 +323,7 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
             }
             switch sender.accessibilityIdentifier { case "square": state.settings.squareTiles193 = sender.isOn; case "squareCorners": state.settings.roundedSquare193 = sender.isOn; case "motion": state.settings.reducedMotion = sender.isOn; case "names": state.settings.groupDates199 = sender.isOn; case "views": state.settings.showViews = sender.isOn; case "duration": state.settings.showDuration = sender.isOn; case "sync": state.settings.automaticSync = sender.isOn; case "preview": state.settings.previewVideos = sender.isOn; case "date": state.settings.showDate122 = sender.isOn; case "hold": state.settings.holdSpeed122 = sender.isOn; case "openMark": state.settings.openAtMarker122 = sender.isOn; case "markLoop": state.settings.markerPreview122 = sender.isOn; default: break }
         }
-        try? storage.save()
+        scheduleSwitchSave()
         pendingGalleryRefresh = true
         let previous = sections
         refreshSections()
@@ -628,7 +642,20 @@ final class SettingsController: UITableViewController, UIAdaptivePresentationCon
             overrideUserInterfaceStyle = style
         }
     }
+    private func scheduleSwitchSave() {
+        switchSave?.cancel()
+        let save = DispatchWorkItem { [weak self] in self?.flushSwitchSave() }
+        switchSave = save
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32, execute: save)
+    }
+    private func flushSwitchSave() {
+        guard let save = switchSave else { return }
+        switchSave = nil
+        save.cancel()
+        if storage.isUnlocked193 { try? storage.save() }
+    }
     private func refreshGalleryIfNeeded() {
+        flushSwitchSave()
         if pendingGalleryRefresh { applyGallerySettings() }
     }
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -841,7 +868,8 @@ private enum AppleUpdateNetwork {
         case (0,0): title = "Nocturne · \(Release.version)"; subtitle = "Build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")"; symbol = "app.badge.checkmark"; interactive = false
         case (0,1):
             title = "接收测试版更新"; symbol = "testtube.2"; interactive = false
-            let control = UISwitch(); control.isOn = channel; control.isEnabled = !downloading
+            let control = UISwitch.settingsToggle(isOn: channel); control.isEnabled = !downloading
+            cell.clipsToBounds = false
             control.addTarget(self, action: #selector(changeChannel(_:)), for: .valueChanged); cell.accessoryView = control
         case (0,2):
             let selected = AppleUpdateSource(rawValue: source)

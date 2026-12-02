@@ -124,15 +124,22 @@ final class GalleryVisualTests: XCTestCase {
         back.tap()
 
         openSettings(in: app)
+        let motion = app.switches["motion"].firstMatch
+        XCTAssertTrue(motion.waitForExistence(timeout: 15))
+        let initial = motion.value as? String
+        motion.press(forDuration: 0.55)
+        if motion.value as? String == initial { motion.tap() }
+        XCTAssertNotEqual(motion.value as? String, initial)
+        motion.tap()
         let steps = [("语言", "英语", "Language", "Follow system"),
                      ("Language", "Japanese", "言語", "システムに従う"),
                      ("言語", "繁体字中国語", "語言", "跟隨系統"),
                      ("語言", "簡體中文", "语言", "跟随系统")]
         for (label, choice, updated, appearance) in steps {
-            let row = app.staticTexts[label].firstMatch
+            let row = app.buttons[label].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 10))
             row.tap()
-            let option = app.alerts.buttons[choice].firstMatch
+            let option = app.buttons[choice].firstMatch
             XCTAssertTrue(option.waitForExistence(timeout: 10))
             option.tap()
             XCTAssertTrue(app.staticTexts[updated].firstMatch.waitForExistence(timeout: 10))

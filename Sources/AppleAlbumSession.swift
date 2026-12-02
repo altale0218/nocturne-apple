@@ -757,8 +757,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
         var settingsFields: [UIView] = [discover, awake, settingsHelp, archiveHint, verifyArchives]
         if #available(iOS 16.2, *), NocturneTaskActivity.shipped {
-            let activity = UISwitch()
-            activity.isOn = NocturneTaskActivity.wants(.sync)
+            let activity = UISwitch.settingsToggle(isOn: NocturneTaskActivity.wants(.sync))
             activity.accessibilityLabel = "图库同步实时活动"
             activity.addAction(UIAction { [weak activity] _ in
                 if let activity { NocturneTaskActivity.setEnabled(activity.isOn, for: .sync) }
@@ -1246,8 +1245,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     }
 
     private func settingsSwitch(_ title: String, isOn: Bool, changed: @escaping (Bool) -> Void) -> UIView {
-        let toggle = UISwitch()
-        toggle.isOn = isOn
+        let toggle = UISwitch.settingsToggle(isOn: isOn)
         toggle.accessibilityLabel = title
         toggle.addAction(UIAction { [weak toggle] _ in
             if let toggle { changed(toggle.isOn) }
