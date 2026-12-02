@@ -134,7 +134,10 @@ def capture_gallery(family, simulator, app, test_build, env):
     tablet_settings = '-tablet-settings-' in os.environ.get('GITHUB_REF_NAME', '')
     if tablet_settings:
         selected = ['-only-testing:GalleryVisualTests/GalleryVisualTests/testTabletFrostAndSettingsLanguage']
-        run(prefix + ['privacy', udid, 'grant', 'photos', app_id], 'gallery-photos-grant.log', env, 40)
+        try:
+            run(prefix + ['privacy', udid, 'grant', 'photos', app_id], 'gallery-photos-grant.log', env, 25)
+        except (subprocess.TimeoutExpired, RuntimeError):
+            print('Simulator Photos grant unavailable; handling the system prompt in the UI test.', flush=True)
 
     run(test_build + selected + ['-destination', 'platform=iOS Simulator,id=' + udid,
                       '-parallel-testing-enabled', 'NO', '-destination-timeout', '120',

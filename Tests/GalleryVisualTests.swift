@@ -147,7 +147,7 @@ final class GalleryVisualTests: XCTestCase {
             let row = app.buttons[label].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 10))
             row.tap()
-            let option = app.buttons[choice].firstMatch
+            let option = app.descendants(matching: .any).matching(identifier: choice).firstMatch
             XCTAssertTrue(option.waitForExistence(timeout: 10))
             option.tap()
             XCTAssertTrue(app.staticTexts[updated].firstMatch.waitForExistence(timeout: 10))
@@ -180,8 +180,18 @@ final class GalleryVisualTests: XCTestCase {
     @MainActor
     private func launchGallery(_ app: XCUIApplication) {
         app.launch()
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"].firstMatch
-        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        addUIInterruptionMonitor(withDescription: "Photos access") { alert in
+            let button = alert.buttons["Allow Full Access"].firstMatch
+            guard button.exists else { return false }
+            button.tap()
+            return true
+        }
+        let localPrompt = app.buttons["Allow Full Access"].firstMatch
+        let systemPrompt = springboard.buttons["Allow Full Access"].firstMatch
+        if localPrompt.waitForExistence(timeout: 5) { localPrompt.tap() }
+        else if systemPrompt.waitForExistence(timeout: 5) { systemPrompt.tap() }
+        if localPrompt.exists { localPrompt.tap() }
         XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 30))
         let release = app.alerts.buttons["OK"].firstMatch
         if release.waitForExistence(timeout: 5) { release.tap() }
