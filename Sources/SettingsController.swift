@@ -850,6 +850,7 @@ private enum AppleUpdateNetwork {
         super.viewDidLoad()
         title = Strings.text("软件更新", "Software Update", "ソフトウェアアップデート", "軟體更新")
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(closeUpdatePage))
+        navigationItem.leftBarButtonItem?.tintColor = navigationController?.view.tintColor ?? view.tintColor
         check()
     }
     override func viewDidDisappear(_ animated: Bool) {

@@ -271,10 +271,14 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     }
     private func layoutStatusFrost(topInset: CGFloat) {
         let statusArea = CGRect(x: 0, y: 0, width: stage.bounds.width, height: topInset)
-        let photoFrame = image.convert(image.bounds, to: stage)
         let showingPhoto = assets.indices.contains(selected) && assets[selected].mediaType == .image
-        let visible = !immersive && showingPhoto && image.image != nil && topInset > 0
-            && zoom.zoomScale > zoom.minimumZoomScale + 0.01 && photoFrame.intersects(statusArea)
+        var visible = false
+        if !immersive, showingPhoto, topInset > 0,
+           zoom.zoomScale > zoom.minimumZoomScale + 0.01,
+           let photo = image.image, photo.size.width > 0, photo.size.height > 0 {
+            let fitted = AVMakeRect(aspectRatio: photo.size, insideRect: image.bounds)
+            visible = image.convert(fitted, to: stage).intersects(statusArea)
+        }
         if topFrost.isHidden == visible { topFrost.isHidden = !visible }
         guard visible else { return }
         let frame = CGRect(x: 0, y: 0, width: statusArea.width, height: topInset + 12)

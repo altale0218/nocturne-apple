@@ -127,8 +127,9 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         scrollThumb.isUserInteractionEnabled = false
         scrollRail.addSubview(scrollThumb)
         scrollRail.handle = scrollThumb
-        let scrub = UIPanGestureRecognizer(target: self, action: #selector(scrubGallery193(_:)))
-        scrub.maximumNumberOfTouches = 1
+        let scrub = UILongPressGestureRecognizer(target: self, action: #selector(scrubGallery193(_:)))
+        scrub.minimumPressDuration = 0
+        scrub.numberOfTouchesRequired = 1
         scrollRail.addGestureRecognizer(scrub)
         scrollDate.backgroundColor = .clear
         scrollDateMaterial.isUserInteractionEnabled = false
@@ -360,7 +361,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                 let day = item.creationDate.map { calendar.startOfDay(for: $0) }
                 if index == 0 || day != previous {
                     if let day = day { days[index] = calendar.isDateInToday(day) ? Strings.text("今天", "Today", "今日", "今天") : calendar.isDateInYesterday(day) ? Strings.text("昨天", "Yesterday", "昨日", "昨天") : formatter.string(from: day) }
-                    else { days[index] = "拍摄日期未知" }
+                    else { days[index] = Strings.text("拍摄日期未知", "Capture date unknown", "撮影日不明", "拍攝日期未知") }
                 }
                 previous = day
             }
@@ -527,7 +528,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             scrollDate.frame = scrollDateMaterial.bounds.insetBy(dx: 8, dy: 0)
         }
     }
-    @objc private func scrubGallery193(_ gesture: UIPanGestureRecognizer) {
+    @objc private func scrubGallery193(_ gesture: UILongPressGestureRecognizer) {
         let moving = (gesture.state == .began || gesture.state == .changed)
             && !scrollRail.isHidden && sidebar193 == nil && !pinchInProgress
         let wasDragging = draggingRail193
