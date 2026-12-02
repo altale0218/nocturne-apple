@@ -12,6 +12,66 @@ import XCTest
 
 final class NocturneTests: XCTestCase {
 
+    func testSimilarVideoDurationUsesSharedMillisecondTolerance() {
+        XCTAssertTrue(PhotoAlbumDuplicates.similarVideoDuration(10, 10.120))
+        XCTAssertFalse(PhotoAlbumDuplicates.similarVideoDuration(10, 10.121))
+        XCTAssertTrue(PhotoAlbumDuplicates.similarVideoDuration(100.500, 100))
+        XCTAssertFalse(PhotoAlbumDuplicates.similarVideoDuration(100, 100.501))
+        XCTAssertFalse(PhotoAlbumDuplicates.similarVideoDuration(0, 0))
+        XCTAssertFalse(PhotoAlbumDuplicates.similarVideoDuration(.infinity, 1))
+        XCTAssertFalse(PhotoAlbumDuplicates.similarVideoDuration(1, .nan))
+
+        let legacy: [PhotoAlbumDuplicates.Group] = [
+            .init(exact: true, members: [0, 1], video: true),
+            .init(exact: false, members: [2, 3], video: false),
+            .init(exact: false, members: [4, 5], video: true)
+        ]
+        XCTAssertEqual(PhotoAlbumDuplicates.compatibleSavedGroups(legacy, videoDurationRule: nil).map(\.members),
+                       [[0, 1], [2, 3]])
+        XCTAssertEqual(PhotoAlbumDuplicates.compatibleSavedGroups(legacy, videoDurationRule: 1).map(\.members),
+                       [[0, 1], [2, 3], [4, 5]])
+    }
+
+    func testAlbumDeletionReceiptTakesPrecedenceOverIdenticalOriginal() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = try SecureStorage(root: directory)
+        try storage.unlock()
+        let lease = try storage.resourceLease193()
+        let peer = String(repeating: "a", count: 32)
+        let removedID = String(repeating: "b", count: 32)
+        let anotherID = String(repeating: "c", count: 32)
+        let part = PhotoSyncLibrary.Resource(role: 1, filename: "same.jpg", uti: "public.jpeg",
+                                             bytes: 512, sha256: String(repeating: "d", count: 64))
+        let removed = try MobileAlbumManifest(id: removedID, layout: .image, captureMillis: nil,
+                                               location: nil, favorite: false, resources: [part])
+        let another = try MobileAlbumManifest(id: anotherID, layout: .image, captureMillis: nil,
+                                               location: nil, favorite: false, resources: [part])
+        let item = PhotoSyncLibrary.Item(kind: PHAssetMediaType.image.rawValue, live: false, creation: nil,
+                                         location: nil, favorite: false, resources: [part])
+        let receipt = PhotoSyncLibrary.ImportReceipt(identifier: "removed-local-copy", item: item,
+                                                     albumID: nil, state: .confirmedDeleted)
+        try storage.writeAlbumSyncRecord(JSONEncoder().encode(receipt),
+            name: AppleSyncTransport.hash("receipt/\(peer)/\(removedID)"), lease: lease)
+
+        var originals = MobileAlbumManifest.ExactIndex()
+        originals.add(another, localID: "remaining-local-copy")
+        let pageID = String(repeating: "e", count: 32)
+        let page = MobileAlbumManifest.Page(schema: MobileAlbumManifest.schema, id: pageID, assets: [removed, another])
+        let target = PhotoAlbumTarget(storage: storage, albumID: PhotoSyncLibrary.Album.all.identifier, peer: peer, lease: lease)
+        let preview = try target.preview(page, using: originals)
+        XCTAssertEqual(preview.deferredIDs, [removedID])
+        XCTAssertEqual(preview.duplicateIDs, [anotherID])
+        XCTAssertEqual(preview.localIdentifiers, [anotherID: "remaining-local-copy"])
+        XCTAssertTrue(preview.pending.isEmpty)
+
+        let removedPage = MobileAlbumManifest.Page(schema: MobileAlbumManifest.schema, id: pageID, assets: [removed])
+        let wanted = try await target.plan(removedPage)
+        XCTAssertTrue(wanted.isEmpty)
+        XCTAssertTrue(target.pendingIssues[removedID]?.hasSuffix("以前已确认删除") == true)
+        XCTAssertEqual(target.undated, 0)
+    }
+
     func testAlbumReconnectOnlyRetriesTransportBeforePeerAuthentication() {
         XCTAssertTrue(AppleSyncTransport.retryableConnectionLoss(AppleSyncTransport.Failure.closed))
         XCTAssertTrue(AppleSyncTransport.retryableConnectionLoss(AppleSyncTransport.Failure.timeout))

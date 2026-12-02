@@ -529,6 +529,11 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
 
     // Preview never calls receive(), links an archive, or changes the Photos library.
     func preview(_ page: MobileAlbumManifest.Page) throws -> MobileAlbumTransfer.PreviewSelection {
+        try preview(page, using: index)
+    }
+
+    func preview(_ page: MobileAlbumManifest.Page, using originals: MobileAlbumManifest.ExactIndex)
+        throws -> MobileAlbumTransfer.PreviewSelection {
         try storage.validateResourceLease193(lease)
         var pending: [String] = []
         var duplicates: [String] = []
@@ -537,21 +542,21 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
         var reasons: [String: String] = [:]
         for item in page.assets {
             try Task.checkCancellation()
-            if let local = index.representative(item) {
+            let receipt = try library.receipt(peer: peer, remoteID: item.id, lease: lease)
+            if receipt?.state == .confirmedDeleted {
+                deferred.append(item.id)
+                reasons[item.id] = "本机曾确认删除，继续保留删除状态。"
+            } else if let local = originals.representative(item) {
                 duplicates.append(item.id)
                 localIdentifiers[item.id] = local
-            } else if let receipt = try library.receipt(peer: peer, remoteID: item.id, lease: lease) {
+            } else if let receipt {
                 if try matchesReceipt(item, receipt: receipt) {
                     duplicates.append(item.id)
                     localIdentifiers[item.id] = receipt.identifier
                 } else {
                     deferred.append(item.id)
-                    if receipt.state == .confirmedDeleted {
-                        reasons[item.id] = "本机曾确认删除，继续保留删除状态。"
-                    } else {
-                        localIdentifiers[item.id] = receipt.identifier
-                        reasons[item.id] = "历史回执与当前相册原件需要进一步核对。"
-                    }
+                    localIdentifiers[item.id] = receipt.identifier
+                    reasons[item.id] = "历史回执与当前相册原件需要进一步核对。"
                 }
             } else if item.captureMillis == nil {
                 deferred.append(item.id)
@@ -584,16 +589,17 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
         var scheduled: [String: String] = [:]
         for manifest in page.assets {
             try Task.checkCancellation()
+            let receipt = try library.receipt(peer: peer, remoteID: manifest.id, lease: lease)
+            if receipt?.state == .confirmedDeleted {
+                deferItem(manifest, reason: "以前已确认删除")
+                continue
+            }
             if manifest.captureMillis == nil {
                 undated += 1
                 deferItem(manifest, reason: "缺少可信拍摄日期")
                 continue
             }
-            if let receipt = try library.receipt(peer: peer, remoteID: manifest.id, lease: lease) {
-                if receipt.state == .confirmedDeleted {
-                    deferItem(manifest, reason: "以前已确认删除")
-                    continue
-                }
+            if let receipt {
                 do {
                     let native: PhotoSyncLibrary.Item
                     if manifest.layout == .motion {
@@ -1011,12 +1017,27 @@ enum PhotoAlbumDuplicates {
         guard ratio >= 0.965, ratio <= 1.036, abs(a.average - b.average) <= 24,
               (a.tone ^ b.tone).nonzeroBitCount <= 6, (a.edge ^ b.edge).nonzeroBitCount <= 8
               else { return false }
-        return !first.video || abs(first.duration - second.duration) <= max(0.25, 0.015 * max(first.duration, second.duration))
+        return !first.video || similarVideoDuration(first.duration, second.duration)
+    }
+
+    static func similarVideoDuration(_ first: Double, _ second: Double) -> Bool {
+        let a = (first * 1_000).rounded(.toNearestOrEven)
+        let b = (second * 1_000).rounded(.toNearestOrEven)
+        guard a.isFinite, b.isFinite, a > 0, b > 0 else { return false }
+        return abs(a - b) <= max(120, min(a, b) * 0.005)
     }
 
     typealias Report = (assets: [PHAsset], result: Results, unreadable: [Int], visualUnavailable: [Int])
 
+    private static let currentVideoDurationRule = 1
+
+    static func compatibleSavedGroups(_ groups: [Group], videoDurationRule: Int?) -> [Group] {
+        guard videoDurationRule != currentVideoDurationRule else { return groups }
+        return groups.filter { $0.exact || !$0.video }
+    }
+
     private struct SavedReview: Codable {
+        var videoDurationRule: Int? = nil
         var memberRevisions: [Int: String]? = nil
         let stamp: Data
         let result: Results
@@ -1070,8 +1091,11 @@ enum PhotoAlbumDuplicates {
 
     private static func validatedReport(_ saved: SavedReview, selection: PhotoSyncLibrary.Selection, stamp: Data) throws -> Report? {
         let assets = selection.visible
+        let compatible = compatibleSavedGroups(saved.result.groups, videoDurationRule: saved.videoDurationRule)
+        let incomplete = saved.result.approximateIncomplete || compatible.count != saved.result.groups.count
         if saved.matches(stamp, count: assets.count) {
-            return (assets, saved.result, saved.unreadable, saved.visualUnavailable)
+            return (assets, Results(groups: compatible, unavailable: saved.result.unavailable,
+                                    approximateIncomplete: incomplete), saved.unreadable, saved.visualUnavailable)
         }
         guard let revisions = saved.memberRevisions else { return nil }
         let current = Dictionary(uniqueKeysWithValues: try assets.enumerated().map { index, asset in
@@ -1079,12 +1103,12 @@ enum PhotoAlbumDuplicates {
             return (assetRevision(asset), index)
         })
         let indexes = revisions.compactMapValues { current[$0] }
-        let groups = remapSavedGroups(saved.result.groups, indexes: indexes)
+        let groups = remapSavedGroups(compatible, indexes: indexes)
         guard !groups.isEmpty else { return nil }
         let unreadable = saved.unreadable.compactMap { indexes[$0] }
         let unavailable = saved.visualUnavailable.compactMap { indexes[$0] }
         return (assets, Results(groups: groups, unavailable: unreadable.count,
-                                approximateIncomplete: saved.result.approximateIncomplete), unreadable, unavailable)
+                                approximateIncomplete: incomplete), unreadable, unavailable)
     }
 
     static func remapSavedGroups(_ groups: [Group], indexes: [Int: Int]) -> [Group] {
@@ -1108,6 +1132,7 @@ enum PhotoAlbumDuplicates {
         let previous = readSavedReview(storage: storage, albumID: albumID, lease: lease)
         if reuseSaved,
            let saved = previous,
+           saved.videoDurationRule == currentVideoDurationRule,
            saved.matches(stamp, count: selected.visible.count),
            (saved.unreadable.isEmpty && saved.visualUnavailable.isEmpty && !saved.result.approximateIncomplete) ||
            (saved.savedAt.map { Date().timeIntervalSince($0) < 24 * 60 * 60 } ?? false) {
@@ -1189,7 +1214,7 @@ enum PhotoAlbumDuplicates {
         progress("保存检查结果", 0, 0)
         let current = try library.albumContents(albumID, lease: lease)
         guard try revision(current) == stamp else { throw MediaError193.changed }
-        var report = SavedReview(stamp: stamp, result: result, unreadable: unreadable,
+        var report = SavedReview(videoDurationRule: currentVideoDurationRule, stamp: stamp, result: result, unreadable: unreadable,
                                  visualUnavailable: visualUnavailable, savedAt: Date())
         report.memberRevisions = reviewMemberRevisions(report, assets: assets)
         try saveReview(report, storage: storage, key: key, lease: lease)
