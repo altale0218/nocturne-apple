@@ -92,7 +92,9 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var prefersStatusBarHidden: Bool { immersive }
     override var prefersHomeIndicatorAutoHidden: Bool { immersive }
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        traitCollection.userInterfaceIdiom == .pad ? .default : .lightContent
+    }
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(white: 0.12, alpha: 1)
@@ -116,6 +118,9 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         back.accessibilityLabel = "返回图库"
         more.accessibilityLabel = "更多查看器选项"
         topFrost.isUserInteractionEnabled = false
+        if traitCollection.userInterfaceIdiom == .pad {
+            topFrost.effect = UIBlurEffect(style: .systemThinMaterial)
+        }
         pagePoster.contentMode = .scaleAspectFit
         pagePoster.isHidden = true
         pagePoster.isUserInteractionEnabled = false
@@ -255,21 +260,15 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
             media.center = CGPoint(x: zoom.bounds.width / 2, y: zoom.bounds.height / 2)
             zoom.contentSize = media.bounds.size
         }
-        unzoomedMediaInsets = UIEdgeInsets(top: min(safe.top, max(0, media.bounds.height - 1)), left: 0, bottom: 0, right: 0)
+        unzoomedMediaInsets = UIEdgeInsets(top: immersive ? 0 : min(safe.top, max(0, media.bounds.height - 1)),
+                                               left: 0, bottom: 0, right: 0)
         let visibleMediaBounds = media.bounds.inset(by: unzoomedMediaInsets)
         image.frame = visibleMediaBounds
         precision.frame = visibleMediaBounds
         live193.frame = visibleMediaBounds
         playerLayer.frame = visibleMediaBounds
         chrome.frame = CGRect(x: immersive ? safe.left : 0, y: safe.top, width: width, height: 64)
-        if traitCollection.userInterfaceIdiom == .pad {
-            topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 28)
-            applyBlurMask(to: topFrost, holdUntil: safe.top)
-        } else {
-            topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top + 12)
-            applyBlurMask(to: topFrost, holdUntil: max(0, safe.top - 22))
-        }
-        statusContrast.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: safe.top > 0 ? safe.top + 10 : 0)
+        layoutStatusFrost(topInset: safe.top)
         moreButton193?.frame = CGRect(x: width - 60, y: 8, width: 48, height: 48)
         favorite.frame = CGRect(x: width - 118, y: 8, width: 48, height: 48)
         liveButton199?.frame = CGRect(x: width - 176, y: 8, width: 48, height: 48)
@@ -278,6 +277,26 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         speedHint.frame = CGRect(x: max(safe.left + 12, view.bounds.midX - 130), y: max(safe.top + 70, controls.frame.minY - 42), width: min(260, width - 24), height: 32)
         updateMark()
     }
+    private func layoutStatusFrost(topInset: CGFloat) {
+        let visible = !immersive && topInset > 0
+        topFrost.isHidden = !visible
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        statusContrast.isHidden = !visible
+        defer { CATransaction.commit() }
+        guard visible else { return }
+        let isPad = traitCollection.userInterfaceIdiom == .pad
+        topFrost.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: topInset + (isPad ? 24 : 12))
+        applyBlurMask(to: topFrost, holdUntil: isPad ? topInset * 0.72 : max(0, topInset - 22))
+        statusContrast.frame = CGRect(x: 0, y: 0, width: stage.bounds.width, height: topInset + 10)
+        if isPad {
+            let dark = traitCollection.userInterfaceStyle == .dark
+            let tint: UIColor = dark ? .black : .white
+            statusContrast.colors = [tint.withAlphaComponent(dark ? 0.18 : 0.12).cgColor,
+                                     tint.withAlphaComponent(0.035).cgColor, tint.withAlphaComponent(0).cgColor]
+        }
+    }
+
     private func show(_ index: Int, count: Bool = true, centerStrip: Bool = true, posterOnly: Bool = false, keepingPoster: Bool = false) {
         guard !closing199, assets.indices.contains(index) else { return }
         if !posterOnly { stripCommit?.cancel(); stripPreview = false }
@@ -648,6 +667,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     @objc private func toggleControls() {
         immersive.toggle()
         let hide = immersive
+        layoutStatusFrost(topInset: view.safeAreaInsets.top)
         controls.isHidden = false; chrome.isHidden = false
         controls.isUserInteractionEnabled = !hide; chrome.isUserInteractionEnabled = !hide
         let duration: TimeInterval = UIAccessibility.isReduceMotionEnabled || storage.state.settings.reducedMotion ? 0 : 0.26

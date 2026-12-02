@@ -121,6 +121,14 @@ final class GalleryVisualTests: XCTestCase {
         let back = app.buttons["返回图库"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 15))
         attach("ipad-viewer-status-frost")
+        let mediaCenter = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.47))
+        mediaCenter.tap()
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !back.isHittable }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 10), .completed)
+        attach("ipad-viewer-fullscreen")
+        mediaCenter.tap()
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in back.isHittable }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 10), .completed)
         back.tap()
 
         openSettings(in: app)
