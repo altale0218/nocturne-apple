@@ -124,20 +124,30 @@ final class NativeGlass193: UIVisualEffectView {
 }
 
 /// Give UIKit an alpha image it can copy into its visual-effect backdrop.
+private final class BlurFadeMask: UIImageView {
+    var hold: CGFloat = 0
+}
+
 func applyBlurMask(to effect: UIVisualEffectView, holdUntil: CGFloat) {
     let bounds = effect.bounds
-    guard bounds.width > 0, bounds.height > 0, effect.mask?.frame != bounds else { return }
+    guard bounds.width > 0, bounds.height > 0 else { return }
     let height = bounds.height
+    let hold = min(max(0, holdUntil), max(0, height - 0.5))
+    if let mask = effect.mask as? BlurFadeMask, mask.frame.height == height, mask.hold == hold {
+        if mask.frame != bounds { mask.frame = bounds }
+        return
+    }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     let image = UIGraphicsImageRenderer(size: CGSize(width: 1, height: height), format: format).image { context in
-        let levels: [CGFloat] = [1, 0.90, 0.68, 0.42, 0.18, 0.045, 0]
+        let levels: [CGFloat] = [1, 0.95, 0.76, 0.49, 0.22, 0.05, 0]
         let colors = levels.map { UIColor(white: 0, alpha: $0).cgColor } as CFArray
         guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: nil) else { return }
-        context.cgContext.drawLinearGradient(gradient, start: CGPoint(x: 0, y: holdUntil),
+        context.cgContext.drawLinearGradient(gradient, start: CGPoint(x: 0, y: hold),
                                              end: CGPoint(x: 0, y: height), options: [.drawsBeforeStartLocation])
     }
-    let mask = UIImageView(frame: bounds)
+    let mask = BlurFadeMask(frame: bounds)
+    mask.hold = hold
     mask.image = image
     mask.contentMode = .scaleToFill
     effect.mask = mask

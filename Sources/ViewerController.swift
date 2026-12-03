@@ -282,10 +282,8 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
         if topFrost.isHidden == visible { topFrost.isHidden = !visible }
         guard visible else { return }
         let frame = CGRect(x: 0, y: 0, width: statusArea.width, height: topInset + 12)
-        if topFrost.frame != frame {
-            topFrost.frame = frame
-            applyBlurMask(to: topFrost, holdUntil: max(0, topInset - 14))
-        }
+        if topFrost.frame != frame { topFrost.frame = frame }
+        applyBlurMask(to: topFrost, holdUntil: max(0, topInset - 14))
     }
 
     private func show(_ index: Int, count: Bool = true, centerStrip: Bool = true, posterOnly: Bool = false, keepingPoster: Bool = false) {
@@ -425,6 +423,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
                 guard let self, self.generation == token, let photo else { return }
                 self.fullReady193 = true
                 self.image.image = photo
+                self.layoutStatusFrost(topInset: self.view.safeAreaInsets.top)
             }
         }
         selectedOriginalWork = work
@@ -1088,6 +1087,7 @@ final class ViewerController: UIViewController, UIScrollViewDelegate, UICollecti
     private func updatePhotoBackdrop(_ poster: UIImage) {
         guard !closing199, assets.indices.contains(selected),
               UIApplication.shared.applicationState != .background else { return }
+        layoutStatusFrost(topInset: view.safeAreaInsets.top)
         let id = assets[selected].localIdentifier
         guard backdropAssetID != id else { return }
         pendingBackdrop?.cancel()
