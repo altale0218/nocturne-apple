@@ -1511,15 +1511,24 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             let stack = UIStackView()
             stack.axis = .vertical
             stack.spacing = 16
+            let footer = UIStackView()
+            footer.axis = .vertical
+            footer.spacing = 8
+            footer.translatesAutoresizingMaskIntoConstraints = false
+            scroll.contentInsetAdjustmentBehavior = .never
             scroll.translatesAutoresizingMaskIntoConstraints = false
             stack.translatesAutoresizingMaskIntoConstraints = false
             controller.view.addSubview(scroll)
+            controller.view.addSubview(footer)
             scroll.addSubview(stack)
             NSLayoutConstraint.activate([
                 scroll.leadingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.leadingAnchor),
                 scroll.trailingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.trailingAnchor),
                 scroll.topAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.topAnchor),
-                scroll.bottomAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.bottomAnchor),
+                scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
+                footer.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
+                footer.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
+                footer.bottomAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
                 stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 20),
                 stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -20),
                 stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
@@ -1588,8 +1597,11 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 ])
                 stack.addArrangedSubview(card)
             }
-            let approveTitle = report.deletions.isEmpty ? "同意同步" : "同意同步并删除"
-            for (title, icon, accepted) in [(approveTitle, "arrow.left.arrow.right", true), ("取消", "xmark", false)] {
+            let approveTitle = report.deletions.isEmpty
+                ? Strings.text("同意同步", "Approve sync", "同期を承認", "同意同步")
+                : Strings.text("同意同步并删除", "Approve sync and deletion", "同期と削除を承認", "同意同步並刪除")
+            let cancelTitle = Strings.text("取消", "Cancel", "キャンセル", "取消")
+            for (title, icon, accepted) in [(approveTitle, "arrow.left.arrow.right", true), (cancelTitle, "xmark", false)] {
                 var config = accepted ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
                 config.title = title
                 config.image = UIImage(systemName: icon)
@@ -1598,7 +1610,8 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 button.addAction(UIAction { [weak self, weak navigation] _ in
                     navigation?.dismiss(animated: true) { self?.replyToCode(accepted) }
                 }, for: .touchUpInside)
-                stack.addArrangedSubview(button)
+                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+                footer.addArrangedSubview(button)
             }
             present(navigation, animated: true)
         }
