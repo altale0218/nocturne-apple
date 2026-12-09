@@ -176,7 +176,7 @@ private struct AppleAlbumSession {
 
     func transfer(peer: AppleSyncTransport.Peer, local: AppleSyncTransport.Identity, album: PhotoSyncLibrary.Album,
                   sendTo androidTarget: String?, receiveFrom androidSource: String?, receiveAllAndroid: Bool = false, allowICloud: Bool,
-                  approvePreview: @escaping (PreviewReport) async -> Bool,
+                  approvePreview: @escaping (AppleSyncPreviewReport) async -> Bool,
                   progress: @escaping (TransferStatus) -> Void) async throws -> String {
         guard !(receiveAllAndroid && androidSource != nil), androidTarget != nil || androidSource != nil || receiveAllAndroid else { throw MediaError193.malformed }
         guard album.identifier != PhotoSyncLibrary.Album.recent.identifier || (androidSource == nil && !receiveAllAndroid) else { throw MediaError193.unavailable }
@@ -215,14 +215,6 @@ private struct AppleAlbumSession {
         return false
     }
 
-    struct PreviewReport {
-        let summary: String
-        let outgoing: MobileAlbumTransfer.PreviewTotals
-        let incoming: MobileAlbumTransfer.PreviewTotals
-        let source: PhotoAlbumSource?
-        let deletions: [MobileAlbumTransfer.PreviewItem]
-    }
-
     private static func previewReport(_ outgoing: MobileAlbumTransfer.PreviewTotals, _ incoming: MobileAlbumTransfer.PreviewTotals,
                                       _ upload: Int64, _ download: Int64) -> String {
         func duration(_ seconds: Int64) -> String {
@@ -246,7 +238,7 @@ private struct AppleAlbumSession {
     private func transferPass(peer: AppleSyncTransport.Peer, local: AppleSyncTransport.Identity,
                               catalog: TransferCatalog, album: PhotoSyncLibrary.Album, allowICloud: Bool,
                               androidTarget: String?, androidSource: String?, receiveAllAndroid: Bool,
-                              resuming: Bool, approvePreview: @escaping (PreviewReport) async -> Bool,
+                              resuming: Bool, approvePreview: @escaping (AppleSyncPreviewReport) async -> Bool,
                               progress: @escaping (TransferStatus) -> Void,
                               archiveAudit: XiaomiOriginalArchive.AndroidAudit? = nil) async throws -> String {
         try Task.checkCancellation()
@@ -404,7 +396,7 @@ private struct AppleAlbumSession {
             }
             stage = "等待双方确认同步报告"
             let summary = Self.previewReport(outbound, inbound, outgoingRate, incomingRate)
-            let report = PreviewReport(summary: summary, outgoing: outbound, incoming: inbound, source: catalog.source, deletions: localRemovals)
+            let report = AppleSyncPreviewReport(summary: summary, outgoing: outbound, incoming: inbound, source: catalog.source, deletions: localRemovals)
             try await channel.sendObject(1, ["op": "album-preview-rate1", "rate": outgoingRate])
             progress(TransferStatus(message: summary, preparation: 4))
             let approved = try await MobileAlbumTransfer.withWaiting(channel) { await approvePreview(report) }
@@ -533,6 +525,14 @@ private struct AppleAlbumSession {
         guard context.allSatisfy({ key, expected in value[key] as? String == expected })
               else { throw MediaError193.changed }
     }
+}
+
+struct AppleSyncPreviewReport {
+    let summary: String
+    let outgoing: MobileAlbumTransfer.PreviewTotals
+    let incoming: MobileAlbumTransfer.PreviewTotals
+    let source: PhotoAlbumSource?
+    let deletions: [MobileAlbumTransfer.PreviewItem]
 }
 
 final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegate, NetServiceDelegate {
@@ -1498,7 +1498,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
     }
 
-    @MainActor private func confirmPreview(_ report: AppleAlbumSession.PreviewReport) async -> Bool {
+    @MainActor private func confirmPreview(_ report: AppleSyncPreviewReport) async -> Bool {
         guard viewIfLoaded?.window != nil, presentedViewController == nil, !Task.isCancelled else { return false }
         return await withCheckedContinuation { reply in
             codeReply = reply
@@ -1509,7 +1509,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
     }
 
-    static func makePreviewConfirmation(_ report: AppleAlbumSession.PreviewReport,
+    static func makePreviewConfirmation(_ report: AppleSyncPreviewReport,
                                         onDecision: @escaping (Bool) -> Void) -> UINavigationController {
         let controller = UIViewController()
         controller.view.backgroundColor = .systemGroupedBackground

@@ -15,7 +15,7 @@ final class NocturneTests: XCTestCase {
     @MainActor
     func testSyncReviewActionsStayVisibleAndListReachesLastRow() throws {
         let totals = MobileAlbumTransfer.PreviewTotals()
-        let report = AppleAlbumSession.PreviewReport(
+        let report = AppleSyncPreviewReport(
             summary: "【发送】3 items\n\n【接收】5 items\n\n" + String(repeating: "Sync details. ", count: 180),
             outgoing: totals, incoming: totals, source: nil, deletions: []
         )
