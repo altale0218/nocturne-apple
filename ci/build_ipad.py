@@ -206,6 +206,18 @@ def main():
             '-configuration', 'Debug', '-sdk', 'iphonesimulator',
             '-derivedDataPath', '.build/Simulator',
         ]
+        if '-sync-review-layout-' in os.environ.get('GITHUB_REF_NAME', ''):
+            run(simulator_build + ['-destination', 'generic/platform=iOS Simulator',
+                                  'ENABLE_TESTABILITY=YES', 'build-for-testing'],
+                'simulator-build.log', env)
+            for family, (model, udid) in simulators.items():
+                run(simulator_build + ['-destination', 'platform=iOS Simulator,id=' + udid,
+                                       '-parallel-testing-enabled', 'NO',
+                                       '-only-testing:NocturneTests/NocturneTests/testSyncReviewActionsStayVisibleAndListReachesLastRow',
+                                       'test-without-building'], family + '-sync-review-layout.log', env, 420)
+                report['simulators'][family] = {'model': model, 'syncReviewLayoutPassed': True}
+            build_device(base, env, report)
+            return
         if os.environ.get('GITHUB_REF_NAME', '').endswith('-gallery-frost-ui'):
             family = 'iPad' if '-tablet-' in os.environ.get('GITHUB_REF_NAME', '') else 'iPhone'
             gallery = simulators[family]

@@ -1502,119 +1502,127 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         guard viewIfLoaded?.window != nil, presentedViewController == nil, !Task.isCancelled else { return false }
         return await withCheckedContinuation { reply in
             codeReply = reply
-            let controller = UIViewController()
-            controller.view.backgroundColor = .systemGroupedBackground
-            let navigation = UINavigationController(rootViewController: controller)
-            navigation.isModalInPresentation = true
-            controller.title = Strings.text("确认相册同步", "Confirm photo sync", "写真の同期を確認", "確認相簿同步")
-            let scroll = UIScrollView()
-            let stack = UIStackView()
-            stack.axis = .vertical
-            stack.spacing = 16
-            let footer = UIStackView()
-            footer.axis = .vertical
-            footer.spacing = 8
-            footer.translatesAutoresizingMaskIntoConstraints = false
-            scroll.contentInsetAdjustmentBehavior = .never
-            scroll.translatesAutoresizingMaskIntoConstraints = false
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            controller.view.addSubview(scroll)
-            controller.view.addSubview(footer)
-            scroll.addSubview(stack)
-            NSLayoutConstraint.activate([
-                scroll.leadingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.leadingAnchor),
-                scroll.trailingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.trailingAnchor),
-                scroll.topAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.topAnchor),
-                scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
-                footer.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
-                footer.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
-                footer.bottomAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
-                stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 20),
-                stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -20),
-                stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
-                stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
-                stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)
-            ])
-            let sections = report.summary.components(separatedBy: "\n\n")
-            for (index, icon) in ["arrow.up.circle.fill", "arrow.down.circle.fill"].enumerated() where sections.indices.contains(index) {
-                let name = index == 0 ? "发送到 Android" : "接收到 iPhone"
-                let heading = Self.label(name, style: .headline)
-                let image = UIImageView(image: UIImage(systemName: icon))
-                image.tintColor = .systemBlue
-                image.setContentHuggingPriority(.required, for: .horizontal)
-                let row = UIStackView(arrangedSubviews: [image, heading])
-                row.spacing = 8
-                let contents = String(sections[index].dropFirst("【发送】".count))
-                let card = UIStackView()
-                let totals = index == 0 ? report.outgoing : report.incoming
-                let source = index == 0 ? report.source : nil
-                let groups = Dictionary(grouping: totals.details, by: \.category)
-                let buttons = MobileAlbumTransfer.PreviewCategory.allCases.filter { $0 != .delete }.map { category -> UIButton in
-                    let items = groups[category] ?? []
-                    let total: Int
-                    switch category {
-                    case .matched: total = totals.duplicates
-                    case .pending: total = totals.pending
-                    case .review: total = totals.deferred
-                    case .delete: total = 0
-                    }
-                    var config = UIButton.Configuration.tinted()
-                    config.title = "\(category.title) · \(total) 项"
-                    config.image = UIImage(systemName: "chevron.right")
-                    config.imagePlacement = .trailing
-                    config.imagePadding = 8
-                    let button = UIButton(configuration: config)
-                    button.contentHorizontalAlignment = .leading
-                    button.isEnabled = total > 0
-                    button.addAction(UIAction { [weak navigation] _ in
-                        navigation?.pushViewController(AppleSyncPreviewItemsController(
-                            category: category, items: items, unavailable: max(0, total - items.count),
-                            source: source, thumbnails: totals.thumbnails
-                        ), animated: true)
-                    }, for: .touchUpInside)
-                    return button
-                }
-                Self.styleCard(card, views: [row, Self.label(contents, style: .body)] + buttons)
-                stack.addArrangedSubview(card)
-            }
-            if sections.count > 2 { stack.addArrangedSubview(Self.label(sections[2], style: .footnote)) }
-            if !report.deletions.isEmpty {
-                let card = UIStackView()
-                var config = UIButton.Configuration.tinted()
-                config.title = "查看本机待删除 · \(report.deletions.count) 项"
-                config.image = UIImage(systemName: "trash")
-                config.imagePadding = 8
-                let button = UIButton(configuration: config)
-                button.addAction(UIAction { [weak navigation] _ in
-                    navigation?.pushViewController(AppleSyncPreviewItemsController(
-                        category: .delete, items: report.deletions, unavailable: 0, source: report.source
-                    ), animated: true)
-                }, for: .touchUpInside)
-                Self.styleCard(card, views: [
-                    Self.label("同步删除", style: .headline),
-                    Self.label("这些原件已在其他设备删除。继续后，系统照片会询问是否删除本机副本。", style: .body),
-                    button
-                ])
-                stack.addArrangedSubview(card)
-            }
-            let approveTitle = report.deletions.isEmpty
-                ? Strings.text("同意同步", "Approve sync", "同期を承認", "同意同步")
-                : Strings.text("同意同步并删除", "Approve sync and deletion", "同期と削除を承認", "同意同步並刪除")
-            let cancelTitle = Strings.text("取消", "Cancel", "キャンセル", "取消")
-            for (title, icon, accepted) in [(approveTitle, "arrow.left.arrow.right", true), (cancelTitle, "xmark", false)] {
-                var config = accepted ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
-                config.title = title
-                config.image = UIImage(systemName: icon)
-                config.imagePadding = 8
-                let button = UIButton(configuration: config)
-                button.addAction(UIAction { [weak self, weak navigation] _ in
-                    navigation?.dismiss(animated: true) { self?.replyToCode(accepted) }
-                }, for: .touchUpInside)
-                button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-                footer.addArrangedSubview(button)
+            let navigation = Self.makePreviewConfirmation(report) { [weak self] accepted in
+                self?.replyToCode(accepted)
             }
             present(navigation, animated: true)
         }
+    }
+
+    static func makePreviewConfirmation(_ report: AppleAlbumSession.PreviewReport,
+                                        onDecision: @escaping (Bool) -> Void) -> UINavigationController {
+        let controller = UIViewController()
+        controller.view.backgroundColor = .systemGroupedBackground
+        let navigation = UINavigationController(rootViewController: controller)
+        navigation.isModalInPresentation = true
+        controller.title = Strings.text("确认相册同步", "Confirm photo sync", "写真の同期を確認", "確認相簿同步")
+        let scroll = UIScrollView()
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 16
+        let footer = UIStackView()
+        footer.axis = .vertical
+        footer.spacing = 8
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        controller.view.addSubview(scroll)
+        controller.view.addSubview(footer)
+        scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
+            footer.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
+            footer.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
+            footer.bottomAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)
+        ])
+        let sections = report.summary.components(separatedBy: "\n\n")
+        for (index, icon) in ["arrow.up.circle.fill", "arrow.down.circle.fill"].enumerated() where sections.indices.contains(index) {
+            let name = index == 0 ? "发送到 Android" : "接收到 iPhone"
+            let heading = Self.label(name, style: .headline)
+            let image = UIImageView(image: UIImage(systemName: icon))
+            image.tintColor = .systemBlue
+            image.setContentHuggingPriority(.required, for: .horizontal)
+            let row = UIStackView(arrangedSubviews: [image, heading])
+            row.spacing = 8
+            let contents = String(sections[index].dropFirst("【发送】".count))
+            let card = UIStackView()
+            let totals = index == 0 ? report.outgoing : report.incoming
+            let source = index == 0 ? report.source : nil
+            let groups = Dictionary(grouping: totals.details, by: \.category)
+            let buttons = MobileAlbumTransfer.PreviewCategory.allCases.filter { $0 != .delete }.map { category -> UIButton in
+                let items = groups[category] ?? []
+                let total: Int
+                switch category {
+                case .matched: total = totals.duplicates
+                case .pending: total = totals.pending
+                case .review: total = totals.deferred
+                case .delete: total = 0
+                }
+                var config = UIButton.Configuration.tinted()
+                config.title = "\(category.title) · \(total) 项"
+                config.image = UIImage(systemName: "chevron.right")
+                config.imagePlacement = .trailing
+                config.imagePadding = 8
+                let button = UIButton(configuration: config)
+                button.contentHorizontalAlignment = .leading
+                button.isEnabled = total > 0
+                button.addAction(UIAction { [weak navigation] _ in
+                    navigation?.pushViewController(AppleSyncPreviewItemsController(
+                        category: category, items: items, unavailable: max(0, total - items.count),
+                        source: source, thumbnails: totals.thumbnails
+                    ), animated: true)
+                }, for: .touchUpInside)
+                return button
+            }
+            Self.styleCard(card, views: [row, Self.label(contents, style: .body)] + buttons)
+            stack.addArrangedSubview(card)
+        }
+        if sections.count > 2 { stack.addArrangedSubview(Self.label(sections[2], style: .footnote)) }
+        if !report.deletions.isEmpty {
+            let card = UIStackView()
+            var config = UIButton.Configuration.tinted()
+            config.title = "查看本机待删除 · \(report.deletions.count) 项"
+            config.image = UIImage(systemName: "trash")
+            config.imagePadding = 8
+            let button = UIButton(configuration: config)
+            button.addAction(UIAction { [weak navigation] _ in
+                navigation?.pushViewController(AppleSyncPreviewItemsController(
+                    category: .delete, items: report.deletions, unavailable: 0, source: report.source
+                ), animated: true)
+            }, for: .touchUpInside)
+            Self.styleCard(card, views: [
+                Self.label("同步删除", style: .headline),
+                Self.label("这些原件已在其他设备删除。继续后，系统照片会询问是否删除本机副本。", style: .body),
+                button
+            ])
+            stack.addArrangedSubview(card)
+        }
+        let approveTitle = report.deletions.isEmpty
+            ? Strings.text("同意同步", "Approve sync", "同期を承認", "同意同步")
+            : Strings.text("同意同步并删除", "Approve sync and deletion", "同期と削除を承認", "同意同步並刪除")
+        let cancelTitle = Strings.text("取消", "Cancel", "キャンセル", "取消")
+        for (title, icon, accepted) in [(approveTitle, "arrow.left.arrow.right", true), (cancelTitle, "xmark", false)] {
+            var config = accepted ? UIButton.Configuration.filled() : UIButton.Configuration.tinted()
+            config.title = title
+            config.image = UIImage(systemName: icon)
+            config.imagePadding = 8
+            let button = UIButton(configuration: config)
+            button.addAction(UIAction { [weak navigation] _ in
+                navigation?.dismiss(animated: true) { onDecision(accepted) }
+            }, for: .touchUpInside)
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            footer.addArrangedSubview(button)
+        }
+        return navigation
     }
 
     private func replyToCode(_ accepted: Bool) {

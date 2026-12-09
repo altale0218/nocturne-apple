@@ -12,6 +12,38 @@ import XCTest
 
 final class NocturneTests: XCTestCase {
 
+    @MainActor
+    func testSyncReviewActionsStayVisibleAndListReachesLastRow() throws {
+        let totals = MobileAlbumTransfer.PreviewTotals()
+        let report = AppleAlbumSession.PreviewReport(
+            summary: "【发送】3 items\n\n【接收】5 items\n\n" + String(repeating: "Sync details. ", count: 180),
+            outgoing: totals, incoming: totals, source: nil, deletions: []
+        )
+        let controller = try XCTUnwrap(AppleAlbumSyncController.makePreviewConfirmation(report) { _ in }
+            .viewControllers.first)
+        let view = try XCTUnwrap(controller.view)
+        let scroll = try XCTUnwrap(view.subviews.compactMap { $0 as? UIScrollView }.first)
+        let footer = try XCTUnwrap(view.subviews.compactMap { $0 as? UIStackView }.first)
+        let list = try XCTUnwrap(scroll.subviews.compactMap { $0 as? UIStackView }.first)
+
+        for size in [CGSize(width: 320, height: 440), CGSize(width: 640, height: 400)] {
+            view.frame = CGRect(origin: .zero, size: size)
+            controller.additionalSafeAreaInsets = UIEdgeInsets(top: 12, left: 0, bottom: 34, right: 0)
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+
+            XCTAssertEqual(footer.arrangedSubviews.count, 2)
+            XCTAssertTrue(footer.arrangedSubviews.allSatisfy { $0.bounds.height >= 44 })
+            XCTAssertEqual(footer.frame.maxY, view.safeAreaLayoutGuide.layoutFrame.maxY - 8, accuracy: 1)
+            XCTAssertEqual(scroll.frame.maxY, footer.frame.minY - 8, accuracy: 1)
+            XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height)
+            scroll.contentOffset.y = scroll.contentSize.height - scroll.bounds.height
+            let lastItem = try XCTUnwrap(list.arrangedSubviews.last)
+            let lastFrame = list.convert(lastItem.frame, to: scroll)
+            XCTAssertTrue(scroll.bounds.contains(CGPoint(x: lastFrame.midX, y: lastFrame.maxY)))
+        }
+    }
+
     func testSimilarVideoDurationUsesSharedMillisecondTolerance() {
         XCTAssertTrue(PhotoAlbumDuplicates.similarVideoDuration(10, 10.120))
         XCTAssertFalse(PhotoAlbumDuplicates.similarVideoDuration(10, 10.121))
