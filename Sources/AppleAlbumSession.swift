@@ -3,6 +3,105 @@ import Photos
 import Network
 import ImageIO
 import Darwin
+import BackgroundTasks
+
+@MainActor
+enum InterruptedAlbumSync {
+    private static let key = AppleSyncTransport.hash("interrupted-mobile-album-sync-v1")
+    private struct Record: Codable { let peer: String? }
+
+    static func peer(in storage: SecureStorage) -> String? {
+        guard let lease = try? storage.resourceLease193(),
+              let data = try? storage.albumSyncRecord(key, lease: lease),
+              let value = try? JSONDecoder().decode(Record.self, from: data) else { return nil }
+        return value.peer
+    }
+
+    static func save(_ peer: String?, in storage: SecureStorage, lease: Int) throws {
+        try storage.writeAlbumSyncRecord(JSONEncoder().encode(Record(peer: peer)), name: key, lease: lease)
+    }
+}
+
+@MainActor
+enum AlbumSyncBackground {
+    static let identifier = "com.nocturne.gallery.album-sync"
+    private static var current: AlbumSyncBackgroundLease?
+
+    static func register() {
+        if #available(iOS 26.0, *) {
+            BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { raw in
+                guard let continued = raw as? BGContinuedProcessingTask else { raw.setTaskCompleted(success: false); return }
+                MainActor.assumeIsolated {
+                    if let current = Self.current { current.attach(continued) }
+                    else { continued.setTaskCompleted(success: false) }
+                }
+            }
+        }
+    }
+
+    static func begin(expired: @escaping () -> Void) -> AlbumSyncBackgroundLease {
+        let lease = AlbumSyncBackgroundLease(expired: expired)
+        current = lease
+        lease.begin()
+        if #available(iOS 26.0, *) {
+            let request = BGContinuedProcessingTaskRequest(identifier: identifier,
+                title: Strings.text("相册同步", "Photo sync", "写真同期", "相簿同步"),
+                subtitle: Strings.text("正在同步原件", "Syncing originals", "原本を同期中", "正在同步原件"))
+            request.strategy = .fail
+            try? BGTaskScheduler.shared.submit(request)
+        }
+        return lease
+    }
+
+    static func end(_ lease: AlbumSyncBackgroundLease, succeeded: Bool) {
+        if current === lease {
+            current = nil
+            if #available(iOS 26.0, *) { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier) }
+        }
+        lease.end(succeeded: succeeded)
+    }
+}
+
+@MainActor
+final class AlbumSyncBackgroundLease {
+    private var token: UIBackgroundTaskIdentifier = .invalid
+    private var continued: BGTask?
+    private let expired: () -> Void
+
+    init(expired: @escaping () -> Void) { self.expired = expired }
+
+    func begin() {
+        token = UIApplication.shared.beginBackgroundTask(withName: "Photo library sync") { [weak self] in
+            DispatchQueue.main.async { self?.expired(); self?.end(succeeded: false) }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    func attach(_ task: BGContinuedProcessingTask) {
+        continued = task
+        task.progress.totalUnitCount = 1_000
+        task.expirationHandler = { [weak self] in
+            DispatchQueue.main.async { self?.expired(); self?.end(succeeded: false) }
+        }
+        endShortTask()
+    }
+
+    func progress(_ value: Float) {
+        if #available(iOS 26.0, *), let task = continued as? BGContinuedProcessingTask {
+            task.progress.completedUnitCount = max(task.progress.completedUnitCount, Int64(value * 990))
+        }
+    }
+
+    func end(succeeded: Bool) {
+        endShortTask()
+        continued?.setTaskCompleted(success: succeeded)
+        continued = nil
+    }
+
+    private func endShortTask() {
+        if token != .invalid { UIApplication.shared.endBackgroundTask(token); token = .invalid }
+    }
+}
 
 struct AppleAlbumTransferMetrics {
     let done: Int64
@@ -633,7 +732,14 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     private static var wakeLeases = 0
     private static var previousIdleTimer = false
 
-    init(storage: SecureStorage) { self.storage = storage; super.init(nibName: nil, bundle: nil) }
+    private var initialResumePeer: String?
+    private var backgroundLease: AlbumSyncBackgroundLease?
+
+    init(storage: SecureStorage, resumePeer: String? = nil) {
+        self.storage = storage
+        self.initialResumePeer = resumePeer
+        super.init(nibName: nil, bundle: nil)
+    }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func viewDidLoad() {
@@ -828,7 +934,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             status.text = "在 Android 打开「同步设备」，确保两台设备连接同一个局域网。"
         }
         switchDevicePage()
-        NotificationCenter.default.addObserver(self, selector: #selector(cancelActive),
+        NotificationCenter.default.addObserver(self, selector: #selector(albumDidEnterBackground),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
     }
 
@@ -969,7 +1075,8 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         let done = min(overall, sentBytes + receivedBytes)
         showMetricValues(["\(bytes(done)) / \(bytes(overall))", metrics.inventory.map(bytes) ?? "—", rate, time])
         syncProgress.isHidden = false
-        let fraction = Double(done) / Double(overall)
+        let fraction = overall > 0 ? Double(done) / Double(overall) : 0
+        backgroundLease?.progress(Float(0.05 + 0.95 * fraction))
         syncProgress.setProgress(Float(fraction), animated: false)
         if #available(iOS 16.2, *) {
             (syncActivity as? NocturneTaskActivity)?.update(phase: "传输中", percent: Int(fraction * 100),
@@ -1032,6 +1139,18 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         super.viewDidAppear(animated)
         visibleForDiscovery = true
         startAutomaticDiscovery()
+        if let peerID = initialResumePeer {
+            initialResumePeer = nil
+            selectedTab = .pair
+            switchDevicePage()
+            if let peer = trustedDevices.first(where: { $0.id == peerID }) {
+                address.text = peer.address
+                resumeDeviceAddress = peer.address
+                verifiedPeerID = peerID
+                selectedName = Self.displayName(peer.name)
+                run()
+            }
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1206,6 +1325,10 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     @objc private func close() {
         cancelActive()
         dismiss(animated: true)
+    }
+
+    @objc private func albumDidEnterBackground() {
+        if backgroundLease == nil { cancelActive() }
     }
 
     @objc private func cancelActive() {
@@ -1535,6 +1658,10 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     }
 
     @MainActor private func confirmPreview(_ report: AppleSyncPreviewReport) async -> Bool {
+        while UIApplication.shared.applicationState != .active {
+            do { try await Task.sleep(nanoseconds: 250_000_000) }
+            catch { return false }
+        }
         guard viewIfLoaded?.window != nil, presentedViewController == nil, !Task.isCancelled else { return false }
         return await withCheckedContinuation { reply in
             codeReply = reply
@@ -1731,8 +1858,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             connectionStatus.text = Strings.text("请先连接支持整库同步的设备。", "Connect to a device that supports library sync.", "ライブラリ同期に対応したデバイスに接続してください。", "請先連線到支援整個圖庫同步的裝置。")
             return
         }
-        task(keepsScreenAwake: true, presentsTransfer: true) {
-            let session = AppleAlbumSession(storage: self.storage, lease: try self.storage.resourceLease193())
+        task(keepsScreenAwake: true, presentsTransfer: true, reconnecting: resume) {
+            let lease = try self.storage.resourceLease193()
+            let session = AppleAlbumSession(storage: self.storage, lease: lease)
             var settings = try session.settings()
             guard let paired = settings.trustedPeers.first(where: { $0.id == self.verifiedPeerID }) else { throw AppleSyncTransport.Failure.authentication }
             let endpoint: String
@@ -1749,6 +1877,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 return
             }
             try Task.checkCancellation()
+            try InterruptedAlbumSync.save(paired.id, in: self.storage, lease: lease)
+            self.selectedTab = .transfer
+            self.switchDevicePage()
             self.address.text = endpoint
             self.resumeDeviceAddress = endpoint
             let statusEpoch = self.statusEpoch
@@ -1770,6 +1901,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                 }
             settings.remember(AppleAlbumSession.StoredPeer(peer, trusted: true))
             try session.save(settings)
+            try InterruptedAlbumSync.save(nil, in: self.storage, lease: lease)
             self.resumeDeviceAddress = nil
             self.verifiedAddress = endpoint
             self.canReceiveOrdinaryLibrary = true
@@ -1777,16 +1909,17 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
     }
 
-    private func task(keepsScreenAwake requestedWake: Bool = false, presentsTransfer: Bool = false,
+    private func task(keepsScreenAwake requestedWake: Bool = false, presentsTransfer: Bool = false, reconnecting: Bool = false,
                       _ action: @escaping () async throws -> Void) {
         guard job == nil else { return }
         reportsTransfer = presentsTransfer
         if presentsTransfer {
             clearTransferMetrics()
             transferStatus.text = Strings.text("正在准备…", "Preparing…", "準備中…", "正在準備…")
-            selectedTab = .transfer
+            selectedTab = reconnecting ? .pair : .transfer
             switchDevicePage()
             scroll.setContentOffset(.zero, animated: false)
+            backgroundLease = AlbumSyncBackground.begin { [weak self] in self?.cancelActive() }
         }
         let keepsScreenAwake = requestedWake && keepAwake
         setBusy(true)
@@ -1796,7 +1929,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             UIApplication.shared.isIdleTimerDisabled = true
         }
         job = Task {
+            var finished = false
             defer {
+                if let lease = self.backgroundLease {
+                    self.backgroundLease = nil
+                    AlbumSyncBackground.end(lease, succeeded: finished)
+                }
                 if keepsScreenAwake {
                     Self.wakeLeases -= 1
                     if Self.wakeLeases == 0 { UIApplication.shared.isIdleTimerDisabled = Self.previousIdleTimer }
@@ -1808,6 +1946,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             }
             do {
                 try await action()
+                finished = !Task.isCancelled
                 self.finishLiveSync(Task.isCancelled ? "已暂停" : "已完成", complete: !Task.isCancelled)
             } catch {
                 self.finishLiveSync(Task.isCancelled ? "已暂停" : "未完成")

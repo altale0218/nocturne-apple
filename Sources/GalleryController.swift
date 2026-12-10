@@ -245,9 +245,25 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         for case let cell as MediaCell in collection.visibleCells { applySyncBadge(to: cell, id: cell.represented) }
     }
     #if !NOCTURNE_LEGACY
+    private var offeredAlbumRecovery = false
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         scheduleDuplicateAnalysis()
+        guard !offeredAlbumRecovery, !storage.envelope.privateMode,
+              let peer = InterruptedAlbumSync.peer(in: storage), presentedViewController == nil else { return }
+        offeredAlbumRecovery = true
+        let prompt = UIAlertController(
+            title: Strings.text("继续上次的相册同步？", "Resume the last photo sync?", "前回の写真同期を再開しますか？", "繼續上次的相簿同步？"),
+            message: Strings.text("会重新验证已配对设备，核对仍需传输的原件。", "The paired device and remaining originals will be checked again.", "登録済みのデバイスと残りの原本を再確認します。", "會重新驗證已配對裝置並核對仍待傳送的原件。"),
+            preferredStyle: .alert)
+        prompt.addAction(UIAlertAction(title: Strings.text("稍后", "Later", "後で", "稍後"), style: .cancel))
+        prompt.addAction(UIAlertAction(title: Strings.text("继续", "Resume", "再開", "繼續"), style: .default) { [weak self] _ in
+            guard let self else { return }
+            let page = AppleAlbumSyncController(storage: self.storage, resumePeer: peer)
+            self.presentSubpage(GallerySubpageNavigation(rootViewController: page))
+        })
+        present(prompt, animated: true)
     }
 
     private func scheduleDuplicateAnalysis() {

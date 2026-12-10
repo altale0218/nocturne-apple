@@ -7,6 +7,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     var coordinator: AppCoordinator?
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         if #available(iOS 15, *) { MXMetricManager.shared.add(CrashReports209.shared) }
+        #if !NOCTURNE_LEGACY
+        AlbumSyncBackground.register()
+        #endif
         Strings.language = UserDefaults.standard.string(forKey: "language") ?? "zh-Hans"
         #if NOCTURNE_LEGACY
         let window = UIWindow(frame: UIScreen.main.bounds); self.window = window
