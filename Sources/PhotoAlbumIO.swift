@@ -540,13 +540,13 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
         var duplicates: [String] = []
         var deferred: [String] = []
         var localIdentifiers: [String: String] = [:]
-        var reasons: [String: String] = [:]
+        var reasons: [String: MobileAlbumTransfer.ReviewReason] = [:]
         for item in page.assets {
             try Task.checkCancellation()
             let receipt = try library.receipt(peer: peer, remoteID: item.id, lease: lease)
             if receipt?.state == .confirmedDeleted {
                 deferred.append(item.id)
-                reasons[item.id] = "本机曾确认删除，继续保留删除状态。"
+                reasons[item.id] = .deleted
             } else if let local = originals.representative(item) {
                 duplicates.append(item.id)
                 localIdentifiers[item.id] = local
@@ -557,15 +557,15 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
                 } else {
                     deferred.append(item.id)
                     localIdentifiers[item.id] = receipt.identifier
-                    reasons[item.id] = "历史回执与当前相册原件需要进一步核对。"
+                    reasons[item.id] = .receipt
                 }
             } else if item.captureMillis == nil {
                 deferred.append(item.id)
-                reasons[item.id] = "缺少可信的拍摄日期。"
+                reasons[item.id] = .missingDate
             } else if item.layout != .motion,
                       !PHAssetCreationRequest.supportsAssetResourceTypes(item.resources.map { NSNumber(value: $0.role) }) {
                 deferred.append(item.id)
-                reasons[item.id] = "系统相册暂不支持这组原件资源。"
+                reasons[item.id] = .unsupported
             } else {
                 pending.append(item.id)
             }

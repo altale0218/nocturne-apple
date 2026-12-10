@@ -234,6 +234,19 @@ enum MobileAlbumTransfer {
         }
     }
 
+    enum ReviewReason: String {
+        case deleted, receipt, unsupported, missingDate
+
+        var title: String {
+            switch self {
+            case .deleted: return Strings.text("本机曾确认删除", "Previously deleted here", "この端末で削除済み", "本機曾確認刪除")
+            case .receipt: return Strings.text("历史回执原件暂未通过核验", "An earlier copy could not be verified", "以前のコピーを検証できません", "歷史回執原件暫未通過核驗")
+            case .unsupported: return Strings.text("接收端暂不支持这组原件", "The receiver cannot import these resources", "受信側はこの原本に対応していません", "接收端暫不支援這組原件")
+            case .missingDate: return Strings.text("原件缺少可信的拍摄日期", "Capture date is unavailable", "撮影日時を確認できません", "原件缺少可信的拍攝日期")
+            }
+        }
+    }
+
     struct PreviewSelection {
         let pending: [String]
         let duplicates: Int
@@ -241,7 +254,7 @@ enum MobileAlbumTransfer {
         var duplicateIDs: [String]? = nil
         var deferredIDs: [String]? = nil
         var localIdentifiers: [String: String] = [:]
-        var reasons: [String: String] = [:]
+        var reasons: [String: ReviewReason] = [:]
     }
 
     struct PreviewTotals {
@@ -298,7 +311,7 @@ enum MobileAlbumTransfer {
                 else if matched.contains(item.id) || sameOriginalIDs.contains(item.id) { category = .matched }
                 else if review.contains(item.id) { category = .review }
                 else { continue }
-                let reason = sameOriginalIDs.contains(item.id) ? "本次清单中已有相同原件，只安排传输一次。" : choice.reasons[item.id]
+                let reason = sameOriginalIDs.contains(item.id) ? "本次清单中已有相同原件，只安排传输一次。" : choice.reasons[item.id]?.title
                 details.append(PreviewItem(manifest: item, category: category,
                                            localIdentifier: choice.localIdentifiers[item.id], reason: reason))
             }
@@ -331,8 +344,14 @@ enum MobileAlbumTransfer {
             let deferredIDs = response["deferredIDs"]
             guard matchedIDs == nil || matchedIDs is [String],
                   deferredIDs == nil || deferredIDs is [String] else { throw MediaError193.malformed }
+            let reviewIDs = deferredIDs as? [String]
+            let codes = response["reviewReasons"] as? [String: String] ?? [:]
+            var reasons: [String: ReviewReason] = [:]
+            for id in reviewIDs ?? [] {
+                if let code = codes[id], let reason = ReviewReason(rawValue: code) { reasons[id] = reason }
+            }
             try totals.record(.init(pending: pending, duplicates: duplicate, deferred: deferred,
-                                    duplicateIDs: matchedIDs as? [String], deferredIDs: deferredIDs as? [String]),
+                                    duplicateIDs: matchedIDs as? [String], deferredIDs: reviewIDs, reasons: reasons),
                               page: page, items: items)
             if sharesThumbnails {
                 let ids = try requested(response["thumbnailIDs"] ?? [String](), items: items)
@@ -399,6 +418,7 @@ enum MobileAlbumTransfer {
             var result: [String: Any] = ["assets": choice.pending, "duplicates": choice.duplicates, "deferred": choice.deferred]
             if let ids = choice.duplicateIDs { result["duplicateIDs"] = ids }
             if let ids = choice.deferredIDs { result["deferredIDs"] = ids }
+            if !choice.reasons.isEmpty { result["reviewReasons"] = choice.reasons.mapValues(\.rawValue) }
             let candidates = choice.pending + (choice.deferredIDs ?? [])
             let previewIDs = sharesThumbnails ? Array(candidates.lazy
                 .filter { choice.localIdentifiers[$0] == nil }
