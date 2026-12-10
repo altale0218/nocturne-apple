@@ -553,11 +553,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     private let searchDevices = UIButton(type: .system)
     private let discoveryStatus = UILabel()
     private enum SyncTab: Int, CaseIterable {
-        case connect, pair, settings
+        case connect, pair, transfer, settings
         var title: String {
             switch self {
             case .connect: return Strings.text("连接设备", "Connect", "接続", "連接裝置")
             case .pair: return Strings.text("配对设备", "Pair", "ペアリング", "配對裝置")
+            case .transfer: return Strings.text("当前传输", "Transfer", "転送", "目前傳輸")
             case .settings: return Strings.text("同步设置", "Sync settings", "同期設定", "同步設定")
             }
         }
@@ -565,6 +566,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             switch self {
             case .connect: return "wifi"
             case .pair: return "link"
+            case .transfer: return "arrow.left.arrow.right"
             case .settings: return "gearshape"
             }
         }
@@ -598,7 +600,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     private var canReceiveOrdinaryLibrary = false
     private var enteredWrongCode = false
     private let address = UITextField()
-    private let status = UILabel()
+    private let scroll = UIScrollView()
+    private var connectionStatusCard: UIView?
+    private let connectionStatus = UILabel()
+    private let transferStatus = UILabel()
+    private var reportsTransfer = false
+    private var status: UILabel { reportsTransfer ? transferStatus : connectionStatus }
     private let syncProgress = UIProgressView(progressViewStyle: .default)
     private let outgoingProgress = UIProgressView(progressViewStyle: .default)
     private let incomingProgress = UIProgressView(progressViewStyle: .default)
@@ -660,10 +667,14 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         for button in [pairing, connectDevice, start] {
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
         }
-        status.numberOfLines = 0
-        status.textColor = .label
-        status.font = .preferredFont(forTextStyle: .subheadline)
-        status.adjustsFontForContentSizeCategory = true
+        for message in [connectionStatus, transferStatus] {
+            message.numberOfLines = 0
+            message.textColor = .label
+            message.font = .preferredFont(forTextStyle: .subheadline)
+            message.adjustsFontForContentSizeCategory = true
+        }
+        transferStatus.text = Strings.text("暂无传输任务。", "No transfers yet.", "転送タスクはありません。", "目前沒有傳輸工作。")
+        transferStatus.accessibilityIdentifier = "album-sync-transfer-status"
         let progressTitle = Self.label(Strings.text("同步状态", "Sync status", "同期状況", "同步狀態"), style: .headline)
         progressTitle.accessibilityTraits.insert(.header)
         configureMetrics()
@@ -688,7 +699,17 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             }
         }
         localNetwork.start(queue: DispatchQueue(label: "Nocturne.AlbumNetwork"))
-        Self.styleCard(statusCard, views: [progressTitle, localNetworkWarning, preparation, status, syncProgress, metricsStack])
+        let connectionFeedback = UIStackView()
+        Self.styleCard(connectionFeedback, views: [localNetworkWarning, connectionStatus])
+        connectionStatusCard = connectionFeedback
+        let diagnostics = UIButton(type: .system)
+        diagnostics.configuration = Self.action(title: Strings.text("上传同步诊断", "Upload sync diagnostics", "同期診断を送信", "上傳同步診斷"), symbol: "arrow.up.doc")
+        diagnostics.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            CrashReports209.shared.presentAlbumSync(from: self)
+        }, for: .touchUpInside)
+        Self.styleCard(statusCard, views: [progressTitle, preparation, transferStatus, syncProgress, metricsStack, diagnostics])
+        statusCard.accessibilityIdentifier = "album-sync-transfer-card"
         for bar in [syncProgress, outgoingProgress, incomingProgress] {
             bar.heightAnchor.constraint(equalToConstant: 6).isActive = true
             bar.layer.cornerRadius = 3
@@ -734,7 +755,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             Self.label("双向核对全部照片和视频。Android 收到的项目会放入 Nocturne 相册；同步可能从 iCloud 下载原片。不会删除原片。", style: .subheadline),
         ])
         syncOptions = albumCard
-        let scroll = UIScrollView()
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.alwaysBounceVertical = true
+        scroll.accessibilityIdentifier = "album-sync-scroll"
         scroll.keyboardDismissMode = .interactive
         selectedDevice.font = .preferredFont(forTextStyle: .headline)
         selectedDevice.adjustsFontForContentSizeCategory = true
@@ -769,7 +792,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
         let settings = Self.card(Strings.text("同步设置", "Sync settings", "同期設定", "同步設定"), fields: settingsFields)
         settingsCard = settings
-        let stack = UIStackView(arrangedSubviews: [devices, pairingCard, connectionCard, deviceDetail, albumCard, start, settings, statusCard])
+        let stack = UIStackView(arrangedSubviews: [devices, pairingCard, connectionCard, deviceDetail, albumCard, start, connectionFeedback, settings, statusCard])
         stack.axis = .vertical; stack.spacing = 14
         let footer = makeSyncTabBar()
         view.addSubview(scroll); scroll.addSubview(stack); view.addSubview(footer)
@@ -780,8 +803,8 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: footer.topAnchor),
-            footer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
+            scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            footer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
             footer.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
             footer.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 18),
             footer.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -18),
@@ -794,6 +817,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 620), stack.widthAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -36),
             preferredWidth
         ])
+        let footerClearance: CGFloat = 70
+        scroll.contentInset.bottom = footerClearance
+        scroll.verticalScrollIndicatorInsets.bottom = footerClearance
         loadTrustedDevices()
         if !trustedDevices.isEmpty {
             status.text = Strings.text("选择要同步的设备。", "Choose a device to sync.", "同期するデバイスを選択してください。", "選擇要同步的裝置。")
@@ -886,7 +912,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     }
 
     private func showTransfer(_ update: AppleAlbumSession.TransferStatus) {
-        if status.text != update.message { status.text = update.message }
+        if transferStatus.text != update.message { transferStatus.text = update.message }
         if let step = update.preparation {
             preparation.isHidden = false
             preparation.text = [Strings.text("核验本机原件", "Verify local originals", "この端末の原本を検証", "核驗本機原件"), Strings.text("对方核对本机发送清单", "Peer checks outgoing items", "相手側で送信項目を照合", "對方核對本機傳送清單"), Strings.text("本机核对对方接收清单", "Check incoming items", "受信項目を照合", "本機核對接收清單"), Strings.text("双向测速", "Test both transfer directions", "双方向の速度を測定", "雙向測速"), Strings.text("等待双方确认", "Wait for both confirmations", "双方の確認を待つ", "等待雙方確認")].enumerated().map {
@@ -1192,7 +1218,6 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         nearbyDevices.isUserInteractionEnabled = !running
         let controls: [UIControl] = [address, pairing, connectDevice, start, searchDevices, verifyArchives]
         controls.forEach { $0.isEnabled = !running }
-        syncTabs.isEnabled = !running
         chooseAnother.isEnabled = !running
         navigationController?.isModalInPresentation = running
         navigationItem.leftBarButtonItem = running
@@ -1200,7 +1225,6 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             : UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(close))
         if !running {
             statusEpoch += 1
-            clearTransferMetrics()
         }
     }
 
@@ -1215,9 +1239,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
                     selectedName = nil
                     verifiedPeerID = nil
                     address.text = nil
-                    status.text = "应用已切到后台。请重新选择设备。"
+                    connectionStatus.text = "应用已切到后台。请重新选择设备。"
                 } else {
-                    status.text = "同步已暂停。恢复局域网后可继续同步。"
+                    transferStatus.text = "同步已暂停。恢复局域网后可继续同步。"
                 }
             }
         }
@@ -1246,7 +1270,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         verifiedAddress = nil
         canReceiveOrdinaryLibrary = false
         address.text = nil
-        status.text = Strings.text("选择要同步的设备。", "Choose a device to sync.", "同期するデバイスを選択してください。", "選擇要同步的裝置。")
+        connectionStatus.text = Strings.text("选择要同步的设备。", "Choose a device to sync.", "同期するデバイスを選択してください。", "選擇要同步的裝置。")
         switchDevicePage()
     }
 
@@ -1276,7 +1300,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
         syncTabs.addTarget(self, action: #selector(syncTabChanged), for: .valueChanged)
         surface.contentView.addSubview(syncTabs)
-        let width = surface.widthAnchor.constraint(equalToConstant: 288)
+        let width = surface.widthAnchor.constraint(equalToConstant: 348)
         width.priority = .defaultHigh
         NSLayoutConstraint.activate([
             width,
@@ -1300,7 +1324,8 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             let color = (tab == selectedTab ? accent : UIColor.label).resolvedColor(with: traitCollection)
             let icon = UIImage(systemName: tab.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
             let title = tab.title as NSString
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+            let fittedFont = UIFont.systemFont(ofSize: min(fontSize, fontSize * 60 / max(60, title.size(withAttributes: [.font: font]).width)), weight: .semibold)
+            let attributes: [NSAttributedString.Key: Any] = [.font: fittedFont, .foregroundColor: color]
             let size = title.size(withAttributes: attributes)
             let badge = renderer.image { _ in
                 if let icon {
@@ -1319,11 +1344,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     }
 
     @objc private func syncTabChanged() {
-        guard let tab = SyncTab(rawValue: syncTabs.selectedSegmentIndex), selectedTab != tab, job == nil else { return }
+        guard let tab = SyncTab(rawValue: syncTabs.selectedSegmentIndex), selectedTab != tab else { return }
         selectedTab = tab
         if tab != .pair { view.endEditing(true) }
         switchDevicePage()
-        if tab == .pair { startAutomaticDiscovery() }
+        scroll.setContentOffset(.zero, animated: false)
+        if tab == .pair && job == nil { startAutomaticDiscovery() }
     }
 
     @objc private func switchDevicePage() {
@@ -1333,18 +1359,22 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         let connected = verifiedAddress != nil && verifiedAddress == enteredAddress && canReceiveOrdinaryLibrary
         let canResume = resumeDeviceAddress != nil && resumeDeviceAddress == enteredAddress && verifiedPeerID != nil
         let showingSettings = selectedTab == .settings
+        let showingTransfer = selectedTab == .transfer
+        let showingConnection = selectedTab == .connect || pairingPage
         let choosingDevice = pairingPage || !hasSelection
         settingsCard?.isHidden = !showingSettings
         refreshSyncTabs()
-        deviceOptions?.isHidden = showingSettings || !choosingDevice
+        statusCard.isHidden = !showingTransfer
+        connectionStatusCard?.isHidden = !showingConnection
+        deviceOptions?.isHidden = !showingConnection || !choosingDevice
         pairingTools?.isHidden = !pairingPage
         if !pairingPage { manualOptions?.isHidden = true }
-        selectedDeviceCard?.isHidden = showingSettings || choosingDevice
+        selectedDeviceCard?.isHidden = selectedTab != .connect || choosingDevice
         selectedDevice.text = selectedName
         pairingOptions?.isHidden = !pairingPage || !manual
         connectionOptions?.isHidden = true
-        syncOptions?.isHidden = showingSettings || choosingDevice || (!connected && !canResume)
-        start.isHidden = showingSettings || choosingDevice || (!connected && !canResume)
+        syncOptions?.isHidden = selectedTab != .connect || choosingDevice || (!connected && !canResume)
+        start.isHidden = selectedTab != .connect || choosingDevice || (!connected && !canResume)
         verifyArchives.isEnabled = connected && job == nil
         start.configuration?.title = canResume ? Strings.text("重新核对", "Review again", "再確認", "重新核對") : Strings.text("核对并预估", "Review and estimate", "確認して見積もる", "核對並估算")
         refreshNearbyDevices()
@@ -1638,10 +1668,10 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     @objc private func checkAndroidArchives() {
         let ip = enteredAddress
         guard verifiedAddress == ip, canReceiveOrdinaryLibrary, let peerID = verifiedPeerID else {
-            status.text = "请先连接装有 Nocturne 的已配对 Android 设备。"
+            connectionStatus.text = "请先连接装有 Nocturne 的已配对 Android 设备。"
             return
         }
-        task(keepsScreenAwake: true) {
+        task(keepsScreenAwake: true, presentsTransfer: true) {
             let lease = try self.storage.resourceLease193()
             let session = AppleAlbumSession(storage: self.storage, lease: lease)
             let settings = try session.settings()
@@ -1698,10 +1728,10 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         guard localNetworkAvailable != false else { return }
         let resume = resumeDeviceAddress == ip && verifiedPeerID != nil
         guard resume || (verifiedAddress == ip && canReceiveOrdinaryLibrary) else {
-            status.text = Strings.text("请先连接支持整库同步的设备。", "Connect to a device that supports library sync.", "ライブラリ同期に対応したデバイスに接続してください。", "請先連線到支援整個圖庫同步的裝置。")
+            connectionStatus.text = Strings.text("请先连接支持整库同步的设备。", "Connect to a device that supports library sync.", "ライブラリ同期に対応したデバイスに接続してください。", "請先連線到支援整個圖庫同步的裝置。")
             return
         }
-        task(keepsScreenAwake: true) {
+        task(keepsScreenAwake: true, presentsTransfer: true) {
             let session = AppleAlbumSession(storage: self.storage, lease: try self.storage.resourceLease193())
             var settings = try session.settings()
             guard let paired = settings.trustedPeers.first(where: { $0.id == self.verifiedPeerID }) else { throw AppleSyncTransport.Failure.authentication }
@@ -1747,8 +1777,17 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         }
     }
 
-    private func task(keepsScreenAwake requestedWake: Bool = false, _ action: @escaping () async throws -> Void) {
+    private func task(keepsScreenAwake requestedWake: Bool = false, presentsTransfer: Bool = false,
+                      _ action: @escaping () async throws -> Void) {
         guard job == nil else { return }
+        reportsTransfer = presentsTransfer
+        if presentsTransfer {
+            clearTransferMetrics()
+            transferStatus.text = Strings.text("正在准备…", "Preparing…", "準備中…", "正在準備…")
+            selectedTab = .transfer
+            switchDevicePage()
+            scroll.setContentOffset(.zero, animated: false)
+        }
         let keepsScreenAwake = requestedWake && keepAwake
         setBusy(true)
         if keepsScreenAwake {

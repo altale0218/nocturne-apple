@@ -290,17 +290,23 @@ final class PhotoSyncLibrary {
         let item: Item
     }
 
-    func verifyCreated(_ identifier: String, against expected: Item, lease: Int, proof: VerifiedRead? = nil) async throws {
+    func verifyCreated(_ identifier: String, against expected: Item, lease: Int, proof: VerifiedRead? = nil,
+                       requireMatchingMetadata: Bool = true) async throws {
         guard let asset = try select([identifier], lease: lease).visible.first else { throw MediaError193.verification }
         let actual: Item
-        if let proof = proof, NativeAssetRevision.same(proof.revision, asset) {
+        if let proof = proof, NativeAssetRevision.same(proof.revision, asset),
+           requireMatchingMetadata || proof.item.byteIdentity == expected.byteIdentity {
             actual = proof.item
         } else {
-            actual = try await read(asset, lease: lease)
+            actual = try await read(asset, lease: lease, allowICloud: !requireMatchingMetadata,
+                                    cameraOriginalForAndroid: !requireMatchingMetadata)
         }
-        guard actual.kind == expected.kind, actual.live == expected.live, actual.byteIdentity == expected.byteIdentity,
-              actual.favorite == expected.favorite, Self.sameDate(actual.creation, expected.creation),
-              Self.sameLocation(actual.location, expected.location) else { throw MediaError193.verification }
+        guard actual.kind == expected.kind, actual.live == expected.live, actual.byteIdentity == expected.byteIdentity
+              else { throw MediaError193.verification }
+        if requireMatchingMetadata {
+            guard actual.favorite == expected.favorite, Self.sameDate(actual.creation, expected.creation),
+                  Self.sameLocation(actual.location, expected.location) else { throw MediaError193.verification }
+        }
     }
 
     static func sameDate(_ lhs: Date?, _ rhs: Date?) -> Bool {
@@ -319,7 +325,7 @@ final class PhotoSyncLibrary {
 
     /// A recorded PhotoKit identifier allows a retry to verify the existing asset before importing again.
     func create(_ item: Item, files: [URL], protectedDirectory: URL, albumID: String?, lease: Int,
-                recordCreated: (String) throws -> Void) async throws -> String {
+                requireMatchingMetadata: Bool = true, recordCreated: (String) throws -> Void) async throws -> String {
         try item.validate()
         try check(lease)
         try Task.checkCancellation()
@@ -403,7 +409,7 @@ final class PhotoSyncLibrary {
 
         do {
             try recordCreated(identifier)
-            try await verifyCreated(identifier, against: item, lease: lease)
+            try await verifyCreated(identifier, against: item, lease: lease, requireMatchingMetadata: requireMatchingMetadata)
             return identifier
         } catch {
             throw CreatedButUnverified(localIdentifier: identifier, underlying: error)
@@ -515,7 +521,8 @@ final class PhotoSyncLibrary {
             guard previous.state != .confirmedDeleted, previous.item.byteIdentity == item.byteIdentity
                   else { throw MediaError193.changed }
             do {
-                try await verifyCreated(previous.identifier, against: item, lease: lease, proof: proof)
+                try await verifyCreated(previous.identifier, against: item, lease: lease, proof: proof,
+                                        requireMatchingMetadata: false)
                 if let destination = albumID, previous.albumID != destination {
                     guard let asset = try select([previous.identifier], lease: lease).visible.first
                           else { throw MediaError193.unavailable }
@@ -531,7 +538,7 @@ final class PhotoSyncLibrary {
             }
         }
         let identifier = try await create(item, files: files, protectedDirectory: protectedDirectory, albumID: albumID,
-                                          lease: lease) { identifier in
+                                          lease: lease, requireMatchingMetadata: false) { identifier in
             try self.put(ImportReceipt(identifier: identifier, item: item, albumID: albumID, state: .waitingForVerification),
                          peer: peer, remoteID: remoteID, lease: lease)
         }

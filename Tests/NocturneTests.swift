@@ -13,6 +13,48 @@ import XCTest
 final class NocturneTests: XCTestCase {
 
     @MainActor
+    func testSyncTransferTabKeepsLongStatusAboveDockAndOutOfOtherTabs() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = try SecureStorage(root: directory)
+        let controller = AppleAlbumSyncController(storage: storage)
+        let view = try XCTUnwrap(controller.view)
+        func find(_ identifier: String, in branch: UIView) -> UIView? {
+            if branch.accessibilityIdentifier == identifier { return branch }
+            for child in branch.subviews {
+                if let result = find(identifier, in: child) { return result }
+            }
+            return nil
+        }
+        let tabs = try XCTUnwrap(find("album-sync-tabs", in: view) as? UISegmentedControl)
+        let status = try XCTUnwrap(find("album-sync-transfer-status", in: view) as? UILabel)
+        let card = try XCTUnwrap(find("album-sync-transfer-card", in: view) as? UIStackView)
+        let scroll = try XCTUnwrap(find("album-sync-scroll", in: view) as? UIScrollView)
+        XCTAssertEqual(tabs.numberOfSegments, 4)
+        XCTAssertTrue(card.isHidden)
+        tabs.selectedSegmentIndex = 2
+        tabs.sendActions(for: .valueChanged)
+        XCTAssertFalse(card.isHidden)
+        status.text = String(repeating: "One pair of original photo resources was received. ", count: 100)
+        for size in [CGSize(width: 320, height: 440), CGSize(width: 640, height: 400)] {
+            view.frame = CGRect(origin: .zero, size: size)
+            controller.additionalSafeAreaInsets = UIEdgeInsets(top: 12, left: 0, bottom: 34, right: 0)
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+            XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height)
+            scroll.contentOffset.y = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+            let last = try XCTUnwrap(card.arrangedSubviews.last)
+            XCTAssertLessThan(view.convert(last.bounds, from: last).maxY, view.convert(tabs.bounds, from: tabs).minY)
+        }
+        for otherTab in [0, 1, 3] {
+            tabs.selectedSegmentIndex = otherTab
+            tabs.sendActions(for: .valueChanged)
+            XCTAssertTrue(card.isHidden)
+        }
+    }
+
+    @MainActor
     func testSyncReviewActionsStayVisibleAndListReachesLastRow() throws {
         let totals = MobileAlbumTransfer.PreviewTotals()
         let report = AppleSyncPreviewReport(

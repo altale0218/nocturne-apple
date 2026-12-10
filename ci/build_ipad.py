@@ -214,6 +214,7 @@ def main():
                 run(simulator_build + ['-destination', 'platform=iOS Simulator,id=' + udid,
                                        '-parallel-testing-enabled', 'NO',
                                        '-only-testing:NocturneTests/NocturneTests/testSyncReviewActionsStayVisibleAndListReachesLastRow',
+                                       '-only-testing:NocturneTests/NocturneTests/testSyncTransferTabKeepsLongStatusAboveDockAndOutOfOtherTabs',
                                        'test-without-building'], family + '-sync-review-layout.log', env, 420)
                 report['simulators'][family] = {'model': model, 'syncReviewLayoutPassed': True}
             build_device(base, env, report)
