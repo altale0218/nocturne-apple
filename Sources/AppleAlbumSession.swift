@@ -782,7 +782,8 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: footer.topAnchor),
             footer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
-            footer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 18),
+            footer.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            footer.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 18),
             footer.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -18),
             footer.widthAnchor.constraint(lessThanOrEqualToConstant: 400),
             footer.heightAnchor.constraint(equalToConstant: 52),
@@ -1050,6 +1051,11 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             message: "本页支持 iPhone 或 iPad 与 Android 同步。两台 Apple 设备之间的直接发现和同步尚未接入。\n\n两台设备需连接同一局域网。在 Android 打开「同步设备」，并允许该 iPhone 同步普通图库。\n\n首次连接时在 iPhone 选择 Android，输入 Android 显示的六位码。已配对后使用「连接设备」，无需再次输入代码。\n\n找不到设备时，可使用 Android 页面显示的局域网 IP，并检查 iOS 设置中的「本地网络」权限。", preferredStyle: .alert)
         dialog.addAction(UIAlertAction(title: "打开系统设置", style: .default) { _ in
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        })
+        dialog.addAction(UIAlertAction(title: Strings.text("上传同步诊断", "Upload sync diagnostics", "同期診断を送信", "上傳同步診斷"),
+                                       style: .default) { [weak self] _ in
+            guard let self else { return }
+            CrashReports209.shared.presentAlbumSync(from: self)
         })
         if let diagnostic = PhotoAlbumSource.preparationDiagnostic {
             dialog.addAction(UIAlertAction(title: "复制最近一次原件读取诊断", style: .default) { _ in
@@ -1846,6 +1852,15 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
         case AppleSyncTransport.Failure.rejected("album-plan-changed"):
             status.text = "相册内容已变化。请重新核对后确认。"
         case let failure as AppleAlbumSession.TransferFailure:
+            switch failure.cause {
+            case AppleSyncTransport.Failure.receiver("album-error-publish1"):
+                CrashReports209.shared.recordAlbumSync(.peerPublish)
+            case AppleSyncTransport.Failure.receiver("album-error-verify1"),
+                 AppleSyncTransport.Failure.receiver("album-error-receipt1"):
+                CrashReports209.shared.recordAlbumSync(.peerVerify)
+            default:
+                CrashReports209.shared.recordAlbumSync(.transfer)
+            }
             let retry = AppleAlbumSession.canReconnect(failure)
             if retry { start.configuration?.title = Strings.text("重新核对", "Review again", "再確認", "重新核對") }
             status.text = "\(failure.stage)失败：\(failure.reason)。" +

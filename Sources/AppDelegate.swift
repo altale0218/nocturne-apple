@@ -44,6 +44,26 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 final class CrashReports209: NSObject, MXMetricManagerSubscriber {
     static let shared = CrashReports209()
     private let storageKey = "nocturne.crash-summary"
+    private let syncStorageKey = "nocturne.album-sync-summary"
+
+    enum AlbumSyncIssue: String {
+        case originalRead = "AlbumSyncOriginalRead"
+        case photosReadBack = "AlbumSyncPhotosReadBack"
+        case peerPublish = "AlbumSyncPeerPublish"
+        case peerVerify = "AlbumSyncPeerVerify"
+        case transfer = "AlbumSyncTransfer"
+    }
+
+    func recordAlbumSync(_ issue: AlbumSyncIssue) {
+        let summary = Summary(platform: "ios", version: Release.version, kind: issue.rawValue)
+        if let data = try? JSONEncoder().encode(summary) {
+            UserDefaults.standard.set(data, forKey: syncStorageKey)
+        }
+    }
+
+    func presentAlbumSync(from controller: UIViewController) {
+        present(from: controller, key: syncStorageKey, albumSync: true)
+    }
     private let queue = DispatchQueue(label: "nocturne.crash-summary")
 
     struct Summary: Codable {
@@ -65,15 +85,22 @@ final class CrashReports209: NSObject, MXMetricManagerSubscriber {
     }
 
     func present(from controller: UIViewController) {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let summary = try? JSONDecoder().decode(Summary.self, from: data) else {
-            let alert = UIAlertController(title: "崩溃报告", message: "系统尚未提供崩溃记录。", preferredStyle: .alert)
+        present(from: controller, key: storageKey, albumSync: false)
+    }
+
+    private func present(from controller: UIViewController, key: String, albumSync: Bool) {
+        let title = albumSync ? "同步诊断" : "崩溃报告"
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let summary = try? JSONDecoder().decode(Summary.self, from: data),
+              !albumSync || AlbumSyncIssue(rawValue: summary.kind) != nil else {
+            let message = albumSync ? "本机没有可上传的同步故障记录。" : "系统尚未提供崩溃记录。"
+            let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "好", style: .cancel))
             controller.present(alert, animated: true)
             return
         }
-        let alert = UIAlertController(title: "上传崩溃报告",
-            message: "发送版本 \(summary.version) 和崩溃代码 \(summary.kind)。报告在云端保留 30 天。", preferredStyle: .alert)
+        let alert = UIAlertController(title: albumSync ? "上传同步诊断" : "上传崩溃报告",
+            message: "仅发送版本 \(summary.version) 和错误代码 \(summary.kind)。报告在云端保留 30 天。", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "上传", style: .default) { [weak controller] _ in
             var request = URLRequest(url: URL(string: "https://nocturne-crash-reports.altale0218.workers.dev/v1/crashes")!)
@@ -83,10 +110,11 @@ final class CrashReports209: NSObject, MXMetricManagerSubscriber {
             request.httpBody = data
             URLSession.shared.dataTask(with: request) { body, response, _ in
                 let id = (response as? HTTPURLResponse)?.statusCode == 201
-                    ? body.flatMap { try? JSONDecoder().decode(Receipt.self, from: $0).id } : nil
+                    ? body.flatMap { try? JSONDecoder().decode(Receipt.self, from: $0).id }
+                        .flatMap { UUID(uuidString: $0)?.uuidString.lowercased() } : nil
                 DispatchQueue.main.async {
                     guard let controller = controller, controller.viewIfLoaded?.window != nil else { return }
-                    let result = UIAlertController(title: "崩溃报告", message: id.map { "已上传。报告编号 \($0)" } ?? "上传失败，记录仍保存在本机。", preferredStyle: .alert)
+                    let result = UIAlertController(title: title, message: id.map { "已上传。报告编号 \($0)" } ?? "上传失败，记录仍保存在本机。", preferredStyle: .alert)
                     result.addAction(UIAlertAction(title: "好", style: .cancel))
                     controller.present(result, animated: true)
                 }

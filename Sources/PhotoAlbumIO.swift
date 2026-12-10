@@ -314,6 +314,7 @@ final class PhotoAlbumSource: MobileAlbumTransfer.Source {
             let summary = failures.sorted(by: { $0.key < $1.key }).map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
             let diagnostic = "iOS " + Release.version + " | album.original-read | " + summary
             UserDefaults.standard.set(diagnostic, forKey: preparationDiagnosticKey)
+            CrashReports209.shared.recordAlbumSync(.originalRead)
             os_log("Album originals unavailable: %{public}@", log: OSLog(subsystem: "com.nocturne.vault", category: "AlbumSync"),
                    type: .error, summary)
         }
@@ -631,6 +632,7 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
                 } catch is PhotoSyncLibrary.CreatedButUnverified {
                     try Task.checkCancellation()
                     try storage.validateResourceLease193(lease)
+                    CrashReports209.shared.recordAlbumSync(.photosReadBack)
                     deferItem(manifest, reason: "照片已写入，系统回读尚未通过")
                 } catch MediaError193.changed {
                     deferItem(manifest, reason: "原件指纹与旧回执不符")
@@ -804,6 +806,7 @@ final class PhotoAlbumTarget: MobileAlbumTransfer.Target {
         } catch is PhotoSyncLibrary.CreatedButUnverified {
             try Task.checkCancellation()
             try storage.validateResourceLease193(lease)
+            CrashReports209.shared.recordAlbumSync(.photosReadBack)
             deferItem(asset); throw MobileAlbumTransfer.Unavailable()
         } catch let error as PHPhotosError where [.invalidResource, .missingResource, .changeNotSupported, .requestNotSupportedForAsset].contains(error.code) {
             try Task.checkCancellation()
