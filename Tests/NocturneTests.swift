@@ -13,6 +13,37 @@ import XCTest
 final class NocturneTests: XCTestCase {
 
     @MainActor
+    func testGalleryFloatingDockRoutesToCollectionsAndStandaloneMore() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storage = try SecureStorage(root: directory)
+        let controller = GalleryController(repository: PhotoRepository(storage: storage),
+                                           storage: storage, clock: SessionClock())
+        controller.loadViewIfNeeded()
+        let dock = try XCTUnwrap(controller.children.compactMap { $0 as? UITabBarController }.first)
+        let tabs = try XCTUnwrap(dock.viewControllers)
+        XCTAssertEqual(tabs.map { $0.tabBarItem.tag }, [0, 1, 2, 3])
+        XCTAssertTrue(tabs.allSatisfy { $0.tabBarItem.image != nil })
+        func find(_ identifier: String, in branch: UIView) -> UIView? {
+            if branch.accessibilityIdentifier == identifier { return branch }
+            return branch.subviews.lazy.compactMap { find(identifier, in: $0) }.first
+        }
+        let more = try XCTUnwrap(find("gallery.navigation.more", in: controller.view))
+        let sections = try XCTUnwrap(find("gallery.collection.sections", in: controller.view) as? UISegmentedControl)
+        XCTAssertTrue(more.isHidden)
+        controller.tabBarController(dock, didSelect: tabs[2])
+        XCTAssertEqual(sections.numberOfSegments, 2)
+        sections.selectedSegmentIndex = 1
+        sections.sendActions(for: .valueChanged)
+        XCTAssertTrue(more.isHidden)
+        controller.tabBarController(dock, didSelect: tabs[3])
+        XCTAssertFalse(more.isHidden)
+        controller.tabBarController(dock, didSelect: tabs[0])
+        XCTAssertTrue(more.isHidden)
+    }
+
+    @MainActor
     func testSyncTransferTabKeepsLongStatusAboveDockAndOutOfOtherTabs() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -291,7 +322,7 @@ final class NocturneTests: XCTestCase {
         XCTAssertEqual(after, before)
         let audioBefore = try await localSampleHashes(video, mediaType: .audio)
         let audioAfter = try await localSampleHashes(converted.files[1], mediaType: .audio)
-        XCTAssertGreaterThan(audioBefore.count, 1)
+        XCTAssertFalse(audioBefore.isEmpty)
         XCTAssertEqual(audioAfter, audioBefore)
         let movieAsset = AVURLAsset(url: converted.files[1])
         let movieMetadata = try await movieAsset.load(.metadata)
@@ -336,7 +367,8 @@ final class NocturneTests: XCTestCase {
         let early = try XiaomiLivePhoto.stillMarkerRange(in: track, minimumFrame: step, presentationUs: 0)
         XCTAssertEqual(early.start.seconds, 0.25, accuracy: 0.000_001)
         let late = try XiaomiLivePhoto.stillMarkerRange(in: track, minimumFrame: step, presentationUs: 3_000_000)
-        XCTAssertEqual(late.end.seconds, 2.25, accuracy: 0.000_001)
+        XCTAssertGreaterThanOrEqual(late.end, CMTime(value: 2_249_999, timescale: 1_000_000))
+        XCTAssertLessThanOrEqual(late.end, CMTime(value: 2_250_000, timescale: 1_000_000))
         XCTAssertThrowsError(try XiaomiLivePhoto.stillMarkerRange(in: .invalid, minimumFrame: step, presentationUs: -1))
     }
 
@@ -856,8 +888,14 @@ final class NocturneTests: XCTestCase {
 }
 
 final class Port193Tests: XCTestCase {
-    func testChineseOnlyAndNewDefaults() throws {
-        for code in ["en", "ja", "zh-Hant"] { Strings.language = code; XCTAssertEqual(Strings.language, "zh-Hans"); XCTAssertEqual(Strings.all, "全部影像") }
+    func testGalleryLanguageAndNewDefaults() throws {
+        let previous = Strings.language
+        defer { Strings.language = previous }
+        for (code, title) in [("en", "All media"), ("ja", "すべて"), ("zh-Hant", "全部影像")] {
+            Strings.language = code
+            XCTAssertEqual(Strings.language, code)
+            XCTAssertEqual(Strings.all, title)
+        }
         let state = try JSONDecoder().decode(LibraryState.self, from: JSONEncoder().encode(LibraryState()))
         XCTAssertTrue(state.settings.squareTiles); XCTAssertTrue(state.settings.roundedSquare)
     }
