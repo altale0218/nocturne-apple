@@ -5,7 +5,7 @@ import PhotosUI
 #endif
 import AVFoundation
 
-final class GalleryController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, UIGestureRecognizerDelegate {
+final class GalleryController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching, UIGestureRecognizerDelegate, UITabBarControllerDelegate {
     let repository: PhotoRepository, storage: SecureStorage, clock: SessionClock
     let layout = GalleryLayout(), panel = PreparationPanel()
     private(set) var collection: UICollectionView!
@@ -38,6 +38,12 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private weak var drawerDismissControl: UIControl?
     private var shown: [MediaAsset193] = []
     private var filter = "all"
+    private var collectionFilter341 = "favorite"
+    private let dock341 = UITabBarController()
+    private let dockTouch341 = GalleryDockTouchSurface341()
+    private let collectionGlass341 = NativeGlass193()
+    private let collectionTabs341 = UISegmentedControl(items: [])
+    private let morePage341 = UIScrollView()
     private var sortingTitles: [String] { [Strings.text("拍摄时间 · 新到旧", "Capture date · newest first", "撮影日 · 新しい順", "拍攝日期 · 由新到舊"), Strings.text("拍摄时间 · 旧到新", "Capture date · oldest first", "撮影日 · 古い順", "拍攝日期 · 由舊到新"), Strings.text("最多观看", "Most viewed", "閲覧回数順", "最多觀看"), Strings.text("名称 A–Z", "Name A–Z", "名前 A–Z", "名稱 A–Z"), Strings.text("最新导入", "Recently imported", "最近読み込んだ順", "最近匯入")] }
     private var sidebar193: UIView?
     private var draggingDrawer = false
@@ -91,15 +97,6 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(resizeGrid193(_:)))
         gridPinch = pinch
         collection.addGestureRecognizer(pinch)
-        let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(revealSidebar193(_:)))
-        edge.edges = .left
-        view.addGestureRecognizer(edge)
-        let swipe = UIPanGestureRecognizer(target: self, action: #selector(trackDrawer199(_:)))
-        swipe.maximumNumberOfTouches = 1
-        swipe.minimumNumberOfTouches = 1
-        swipe.delegate = self
-        collection.addGestureRecognizer(swipe)
-        swipe.require(toFail: edge)
         let reorder = UILongPressGestureRecognizer(target: self, action: #selector(reorder(_:)))
         reorder.delegate = self
         collection.addGestureRecognizer(reorder)
@@ -162,6 +159,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             }
             headerChrome.addSubview(button)
         }
+        installGalleryDock341()
         foreground.addSubview(panel)
         repository.changed = { [weak self] in
             self?.reload()
@@ -179,10 +177,21 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         foreground.bounds = view.bounds
         foreground.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         let safe = view.safeAreaInsets
-        let headerBottom = safe.top + 72
-        headerChrome.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: safe.top + 51)
+        let collectionPage = filter == "favorite" || filter == "star"
+        let headerBottom = safe.top + (collectionPage ? 126 : 72)
+        headerChrome.frame = CGRect(x: 0, y: 0, width: view.bounds.width,
+                                    height: safe.top + (collectionPage ? 116 : 51))
+        let switchWidth = min(260, max(0, view.bounds.width - safe.left - safe.right - 44))
+        collectionGlass341.frame = CGRect(x: (view.bounds.width - switchWidth) / 2,
+                                          y: safe.top + 62, width: switchWidth, height: 47)
+        collectionTabs341.frame = collectionGlass341.contentView.bounds.insetBy(dx: 6, dy: 6)
+        dockTouch341.frame = foreground.bounds
+        dock341.view.frame = dockTouch341.bounds
+        morePage341.frame = CGRect(x: safe.left, y: 0,
+                                   width: max(0, view.bounds.width - safe.left - safe.right), height: view.bounds.height)
+        morePage341.contentInset = UIEdgeInsets(top: headerBottom, left: 0, bottom: safe.bottom + 76, right: 0)
         let right = view.bounds.width - safe.right - 16
-        let titleLeft = safe.left + (selecting193 ? 128 : 72)
+        let titleLeft = safe.left + (selecting193 ? 128 : 16)
         let actionTop = safe.top + 3
         moreButton.frame = CGRect(x: right - 48, y: actionTop, width: 48, height: 48)
         selectionMore.frame = CGRect(x: safe.left + 70, y: actionTop, width: 48, height: 48)
@@ -204,8 +213,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         returnViewport.frame = CGRect(x: safe.left, y: safe.top, width: gridViewport.bounds.width,
                                       height: max(0, view.bounds.height - safe.top))
         collection.frame = gridViewport.bounds
-        collection.contentInset.top = isPad ? headerBottom : safe.top + 42
-        collection.contentInset.bottom = safe.bottom + 12
+        collection.contentInset.top = (isPad || collectionPage) ? headerBottom : safe.top + 42
+        collection.contentInset.bottom = safe.bottom + (selecting193 ? 12 : 76)
         collection.scrollIndicatorInsets = UIEdgeInsets(top: collection.contentInset.top, left: 0, bottom: safe.bottom, right: 0)
         if !placedInsets193 || atTop { collection.contentOffset.y = -collection.contentInset.top }
         else if previousTop != collection.contentInset.top { collection.contentOffset.y += previousTop - collection.contentInset.top }
@@ -337,7 +346,29 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     }
     func reload() {
         let records = storage.state.records
+        for (index, title) in [Strings.all, Strings.videos, galleryCollectionTitle341, galleryMoreTitle341].enumerated() {
+            dock341.viewControllers?.first(where: { $0.tabBarItem.tag == index })?.tabBarItem.title = title
+        }
+        collectionTabs341.setTitle(favoriteTitle341, forSegmentAt: 0)
+        collectionTabs341.setTitle(rankingTitle341, forSegmentAt: 1)
+        gridViewport.isHidden = filter == "more341"
+        morePage341.isHidden = filter != "more341"
+        moreButton.isHidden = filter == "more341"
+        collectionGlass341.isHidden = (filter != "favorite" && filter != "star") || selecting193
+        collectionTabs341.selectedSegmentIndex = filter == "star" ? 1 : 0
+        dockTouch341.isHidden = selecting193
+        if filter == "more341" {
+            titleLabel.text = galleryMoreTitle341
+            shown.removeAll()
+            collection.reloadData()
+            rebuildMore341()
+            selectionHeader193()
+            updatePreviews()
+            return
+        }
+        let folder = filter.hasPrefix("folder:") ? String(filter.dropFirst(7)) : nil
         shown = repository.assets.filter { asset in
+            if let folder = folder { return records[asset.localIdentifier]?.folder == folder }
             switch filter { case "photos": return asset.mediaType == .image; case "videos": return asset.mediaType == .video; case "favorite": return records[asset.localIdentifier]?.favorite == true; case "star": return records[asset.localIdentifier]?.favorite == true; default: return true }
         }
         if filter == "star" {
@@ -385,6 +416,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         layout.dayStarts = days
         layout.ratios = shown.map { CGFloat(max(1, $0.pixelWidth)) / CGFloat(max(1, $0.pixelHeight)) }
         titleLabel.text = ["all": Strings.text("图库", "Library", "ライブラリ", "圖庫"), "photos": Strings.photos, "videos": Strings.videos, "favorite": Strings.text("喜爱", "Favorites", "お気に入り", "喜愛"), "star": Strings.text("排行榜", "Ranking", "ランキング", Strings.text("排行榜", "Ranking", "ランキング", "排行榜"))][filter]
+        if filter == "favorite" || filter == "star" { titleLabel.text = galleryCollectionTitle341 }
+        if let folder = folder { titleLabel.text = folder }
         selected193.formIntersection(Set(shown.map(\.localIdentifier)))
         collection.reloadData(); selectionHeader193(); updatePreviews()
     }
@@ -885,35 +918,106 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         controller.present(viewer, animated: false)
     }
 
-    @objc private func navigate() {
-        if selecting193 { selecting193 = false; selected193.removeAll(); reload(); return }
-        if sidebar193 != nil { dismissSidebar193(); return }
-        let privateMode = storage.envelope.privateMode
-        let pages = [("all", Strings.all, "square.grid.2x2"), ("photos", Strings.photos, "photo"),
-                     ("videos", Strings.videos, "video"), ("favorite", Strings.text("喜爱", "Favorites", "お気に入り", "喜愛"), "heart"), ("star", Strings.text("排行榜", "Ranking", "ランキング", "排行榜"), "chart.bar")]
-        sidebarRows193 = pages.map { id, label, icon in
-            (label, icon, { [weak self] in self?.filter = id; self?.reload() })
+    private var galleryCollectionTitle341: String { Strings.text("收藏", "Collections", "コレクション", "收藏") }
+    private var galleryMoreTitle341: String { Strings.text("更多", "More", "その他", "更多") }
+    private var favoriteTitle341: String { Strings.text("喜爱", "Favorites", "お気に入り", "喜愛") }
+    private var rankingTitle341: String { Strings.text("排行榜", "Ranking", "ランキング", "排行榜") }
+
+    private func installGalleryDock341() {
+        addChild(dock341)
+        let tabs = [(Strings.all, "square.grid.2x2"), (Strings.videos, "video"),
+                    (galleryCollectionTitle341, "heart"), (galleryMoreTitle341, "ellipsis")]
+        dock341.setViewControllers(tabs.enumerated().map { index, item in
+            let page = UIViewController()
+            page.view.backgroundColor = .clear
+            let glyph: UIImage?
+            if #available(iOS 13, *) { glyph = UIImage(systemName: item.1) } else { glyph = nil }
+            page.tabBarItem = UITabBarItem(title: item.0, image: glyph, tag: index)
+            return page
+        }, animated: false)
+        if #available(iOS 17, *) { dock341.traitOverrides.horizontalSizeClass = .compact }
+        dock341.delegate = self
+        dock341.view.backgroundColor = .clear
+        dock341.tabBar.isTranslucent = true
+        if #available(iOS 13, *) { dock341.tabBar.tintColor = .label }
+
+        dockTouch341.tabBar = dock341.tabBar
+        foreground.addSubview(dockTouch341)
+        dockTouch341.addSubview(dock341.view)
+        dock341.didMove(toParent: self)
+        collectionTabs341.insertSegment(withTitle: favoriteTitle341, at: 0, animated: false)
+        collectionTabs341.insertSegment(withTitle: rankingTitle341, at: 1, animated: false)
+        collectionTabs341.accessibilityIdentifier = "gallery.collection.sections"
+        collectionTabs341.addTarget(self, action: #selector(selectCollection341), for: .valueChanged)
+        collectionGlass341.contentView.addSubview(collectionTabs341)
+        headerChrome.addSubview(collectionGlass341)
+
+        morePage341.isHidden = true
+        morePage341.alwaysBounceVertical = true
+        morePage341.contentInsetAdjustmentBehavior = .never
+        morePage341.accessibilityIdentifier = "gallery.navigation.more"
+        foreground.insertSubview(morePage341, belowSubview: headerChrome)
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
+        let tabs = ["all", "videos", collectionFilter341, "more341"]
+        guard tabs.indices.contains(viewController.tabBarItem.tag) else { return }
+        showGalleryPage341(tabs[viewController.tabBarItem.tag])
+    }
+
+    @objc private func selectCollection341() {
+        collectionFilter341 = collectionTabs341.selectedSegmentIndex == 1 ? "star" : "favorite"
+        showGalleryPage341(collectionFilter341)
+    }
+
+    private func showGalleryPage341(_ page: String) {
+        guard filter != page, !selecting193 else { return }
+        GalleryWorkBudget.prioritizeInteraction()
+        filter = page
+        let content: UIView = page == "more341" ? morePage341 : gridViewport
+        let update = {
+            self.reload()
+            if page == "more341" { self.morePage341.setContentOffset(CGPoint(x: 0, y: -self.morePage341.contentInset.top), animated: false) }
+            else {
+                self.view.layoutIfNeeded()
+                self.collection.setContentOffset(CGPoint(x: 0, y: -self.collection.contentInset.top), animated: false)
+            }
         }
+        update()
+        content.layer.removeAnimation(forKey: "galleryPage341")
+        if !UIAccessibility.isReduceMotionEnabled {
+            let transition = CABasicAnimation(keyPath: "opacity")
+            transition.fromValue = 0.78
+            transition.toValue = 1
+            transition.duration = 0.21
+            transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            content.layer.add(transition, forKey: "galleryPage341")
+        }
+    }
+
+    private func secondaryRows341() -> [(String, String, () -> Void)] {
+        let privateMode = storage.envelope.privateMode
+        var rows: [(String, String, () -> Void)] = []
         if privateMode {
-            sidebarRows193.append(("查找 Private 重复项目", "square.on.square", { [weak self] in
+            rows.append(("查找 Private 重复项目", "square.on.square", { [weak self] in
                 self?.showPrivateDuplicates204()
             }))
             #if !NOCTURNE_LEGACY
-            sidebarRows193.append(("导入到 Private", "lock.shield", { [weak self] in
+            rows.append(("导入到 Private", "lock.shield", { [weak self] in
                 if #available(iOS 14, *) { self?.choosePrivateOriginal193() }
             }))
             #endif
-            sidebarRows193.append((clock.current == nil ? "开始观看计时" : "结束观看计时", "timer", { [weak self] in
+            rows.append((clock.current == nil ? "开始观看计时" : "结束观看计时", "timer", { [weak self] in
                 guard let self = self else { return }
                 if let session = self.clock.finish() { self.storage.update { $0.sessions.append(session) } }
                 else { self.clock.start(sequence: (self.storage.state.sessions.map(\.sequence).max() ?? 0) + 1) }
                 try? self.storage.save()
             }))
-            sidebarRows193.append(("锁定 Private", "lock", { [weak self] in self?.locked?() }))
+            rows.append(("锁定 Private", "lock", { [weak self] in self?.locked?() }))
         } else {
             #if !NOCTURNE_LEGACY
-            sidebarRows193.append((Strings.text("打开 Private", "Open Private", "Privateを開く", "開啟 Private"), "lock.shield", { [weak self] in self?.openPrivate193?() }))
-            sidebarRows193.append((Strings.text("重复与相似项目", "Duplicates and similar items", "重複項目と類似項目", "重複與相似項目"), "square.on.square", { [weak self] in
+            rows.append((Strings.text("打开 Private", "Open Private", "Privateを開く", "開啟 Private"), "lock.shield", { [weak self] in self?.openPrivate193?() }))
+            rows.append((Strings.text("重复与相似项目", "Duplicates and similar items", "重複項目と類似項目", "重複與相似項目"), "square.on.square", { [weak self] in
                 guard let self = self, let lease = try? self.storage.resourceLease193() else { return }
                 self.repository.requestAccess { [weak self] allowed in
                     guard let self = self, self.view.window != nil, self.presentedViewController == nil,
@@ -924,19 +1028,110 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
                     self.presentSubpage(navigation)
                 }
             }))
-            sidebarRows193.append((Strings.text("手机相册同步", "Photo library sync", "フォトライブラリの同期", "手機相簿同步"), "iphone.and.arrow.forward", { [weak self] in
+            rows.append((Strings.text("手机相册同步", "Photo library sync", "フォトライブラリの同期", "手機相簿同步"), "iphone.and.arrow.forward", { [weak self] in
                 guard let self = self else { return }
                 let navigation = GallerySubpageNavigation(rootViewController: AppleAlbumSyncController(storage: self.storage))
                 self.presentSubpage(navigation)
             }))
             #endif
-            sidebarRows193.append((Strings.text("软件更新", "Software Update", "ソフトウェアアップデート", "軟體更新"), "arrow.down.circle", { [weak self] in
+            rows.append((Strings.text("软件更新", "Software Update", "ソフトウェアアップデート", "軟體更新"), "arrow.down.circle", { [weak self] in
                 let navigation = GallerySubpageNavigation(rootViewController: AppleUpdateController())
                 self?.presentSubpage(navigation)
             }))
         }
-        sidebarRows193.append((Strings.text("浏览器", "Browser", "ブラウザ", "瀏覽器"), "globe", { [weak self] in self?.openBrowser() }))
-        sidebarRows193.append((Strings.settings, "gearshape", { [weak self] in self?.openSettings193() }))
+        rows.append((Strings.text("浏览器", "Browser", "ブラウザ", "瀏覽器"), "globe", { [weak self] in self?.openBrowser() }))
+        rows.append((Strings.settings, "gearshape", { [weak self] in self?.openSettings193() }))
+        return rows
+    }
+
+    private func rebuildMore341() {
+        morePage341.subviews.forEach { $0.removeFromSuperview() }
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        morePage341.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: morePage341.contentLayoutGuide.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: morePage341.contentLayoutGuide.trailingAnchor, constant: -18),
+            stack.topAnchor.constraint(equalTo: morePage341.contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: morePage341.contentLayoutGuide.bottomAnchor),
+            stack.widthAnchor.constraint(equalTo: morePage341.frameLayoutGuide.widthAnchor, constant: -36)
+        ])
+
+        var actions: [(String, String, () -> Void)] = [
+            (Strings.photos, "photo", { [weak self] in self?.showGalleryPage341("photos") })
+        ]
+        actions += secondaryRows341()
+        section341(Strings.text("图库与工具", "Library and tools", "ライブラリとツール", "圖庫與工具"), in: stack)
+        for (label, icon, action) in actions { stack.addArrangedSubview(moreRow341(label, symbol: icon, action: action)) }
+        section341(Strings.text("我的文件夹", "My Folders", "マイフォルダー", "我的資料夾"), in: stack)
+        let names = Set(storage.state.folders + storage.state.records.values.map(\.folder)).subtracting([""])
+        for name in names.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
+            stack.addArrangedSubview(moreRow341(name, symbol: "folder") { [weak self] in self?.showGalleryPage341("folder:" + name) })
+        }
+        stack.addArrangedSubview(moreRow341(Strings.text("新建文件夹", "New Folder", "新規フォルダー", "新增資料夾"), symbol: "folder.badge.plus") { [weak self] in
+            self?.createFolder341()
+        })
+    }
+
+    private func section341(_ text: String, in stack: UIStackView) {
+        let label = UILabel()
+        label.text = text
+        label.font = .preferredFont(forTextStyle: .subheadline)
+        if #available(iOS 13, *) { label.textColor = .secondaryLabel }
+        label.accessibilityTraits.insert(.header)
+        stack.addArrangedSubview(label)
+        label.heightAnchor.constraint(greaterThanOrEqualToConstant: 34).isActive = true
+    }
+
+    private func moreRow341(_ title: String, symbol: String, action: @escaping () -> Void) -> UIButton {
+        let button = GalleryMoreAction341(action: action)
+        button.contentHorizontalAlignment = .leading
+        button.titleLabel?.font = .preferredFont(forTextStyle: .body)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        if #available(iOS 15, *) {
+            var config = UIButton.Configuration.plain()
+            config.title = title
+            config.image = UIImage(systemName: symbol)
+            config.imagePadding = 12
+            config.baseForegroundColor = .label
+            button.configuration = config
+        } else {
+            button.setTitle(title, for: .normal)
+            if #available(iOS 13, *) { button.setImage(UIImage(systemName: symbol), for: .normal) }
+        }
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+        return button
+    }
+
+    private func createFolder341() {
+        let title = Strings.text("新建文件夹", "New Folder", "新規フォルダー", "新增資料夾")
+        let dialog = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        dialog.addTextField()
+        dialog.addAction(UIAlertAction(title: Strings.text("取消", "Cancel", "キャンセル", "取消"), style: .cancel))
+        dialog.addAction(UIAlertAction(title: Strings.text("创建", "Create", "作成", "建立"), style: .default) { [weak self, weak dialog] _ in
+            guard let self = self, let name = dialog?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !name.isEmpty, !self.storage.state.folders.contains(name) else { return }
+            do {
+                self.storage.update { state in state.folders.append(name) }
+                try self.storage.save()
+                self.rebuildMore341()
+            } catch { self.selectionFailure193(error) }
+        })
+        present(dialog, animated: true)
+    }
+
+    @objc private func navigate() {
+        if selecting193 { selecting193 = false; selected193.removeAll(); reload(); return }
+        if sidebar193 != nil { dismissSidebar193(); return }
+        let pages = [("all", Strings.all, "square.grid.2x2"), ("photos", Strings.photos, "photo"),
+                     ("videos", Strings.videos, "video"), ("favorite", Strings.text("喜爱", "Favorites", "お気に入り", "喜愛"), "heart"), ("star", Strings.text("排行榜", "Ranking", "ランキング", "排行榜"), "chart.bar")]
+        sidebarRows193 = pages.map { id, label, icon in
+            (label, icon, { [weak self] in self?.filter = id; self?.reload() })
+        }
+        let privateMode = storage.envelope.privateMode
+        sidebarRows193 += secondaryRows341()
         let overlay = UIView(frame: view.bounds)
         let scrim = UIControl(frame: foreground.bounds)
         scrim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1177,6 +1372,9 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private func selectionHeader193() {
         if selecting193 { titleLabel.text = "已选 \(selected193.count)" }
         selectionMore.isHidden = !selecting193
+        navButton.isHidden = !selecting193
+        dockTouch341.isHidden = selecting193
+        collectionGlass341.isHidden = selecting193 || (filter != "favorite" && filter != "star")
         navButton.accessibilityLabel = selecting193 ? "退出多选" : "导航菜单"
         moreButton.accessibilityLabel = selecting193 ? "管理所选项目" : "更多选项"
         selectionMore.accessibilityLabel = "切换全选"
@@ -1602,4 +1800,27 @@ final class GalleryPageSlide: NSObject, UIViewControllerTransitioningDelegate, U
             }
         }
     }
+}
+
+private final class GalleryDockTouchSurface341: UIView {
+    weak var tabBar: UITabBar?
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard let tabBar = tabBar, !tabBar.isHidden else { return false }
+        return convert(tabBar.bounds, from: tabBar).contains(point)
+    }
+}
+
+private final class GalleryMoreAction341: UIButton {
+    private let action: () -> Void
+
+    init(action: @escaping () -> Void) {
+        self.action = action
+        super.init(frame: .zero)
+        addTarget(self, action: #selector(run), for: .touchUpInside)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    @objc private func run() { action() }
 }
