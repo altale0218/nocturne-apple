@@ -86,6 +86,12 @@ final class CaptureDayHeader199: UICollectionReusableView {
 }
 
 final class GalleryScrollRail: UIView {
+    static func position(from: CGFloat, to: CGFloat, elapsed: TimeInterval, viewport: CGFloat) -> CGFloat {
+        let duration: TimeInterval = abs(to - from) > max(1, viewport) ? 0.052 : 0.084
+        if elapsed >= duration { return to }
+        let remaining = CGFloat(1 - max(0, elapsed) / duration)
+        return to + (from - to) * remaining * remaining
+    }
     weak var handle: UIView?
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard super.point(inside: point, with: event), let handle else { return false }
@@ -99,6 +105,7 @@ final class MediaCell: UICollectionViewCell {
     let videoLayer = AVPlayerLayer()
     let protectedBadge193 = UIImageView(), selectionBadge193 = UILabel()
     let syncBadge = UIImageView()
+    let rankTarget = UIButton(type: .custom)
     var rankText: String?
     var represented = ""
     var showName = true
@@ -129,9 +136,12 @@ final class MediaCell: UICollectionViewCell {
         syncBadge.clipsToBounds = true
         syncBadge.isHidden = true
         contentView.addSubview(syncBadge)
+        rankTarget.isHidden = true
+        contentView.addSubview(rankTarget)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func selection193(active: Bool, selected: Bool) {
+        if active { rankTarget.isHidden = true }
         selectionBadge193.isHidden = !active; selectionBadge193.text = selected ? "✓" : ""
         selectionBadge193.backgroundColor = selected ? tintColor : UIColor(white: 0.1, alpha: 0.42)
         selectionBadge193.layer.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor; selectionBadge193.layer.borderWidth = 1.5
@@ -145,6 +155,9 @@ final class MediaCell: UICollectionViewCell {
         name.frame = CGRect(x: 8, y: image.frame.maxY, width: max(1, bounds.width - 16), height: footer)
         let badgeWidth = min(max(1, bounds.width - 8), max(22, facts.intrinsicContentSize.width + 12))
         facts.frame = CGRect(x: max(4, bounds.width - badgeWidth - 4), y: max(1, image.frame.maxY - 24), width: badgeWidth, height: 20)
+        let hitWidth = min(bounds.width, max(44, min(badgeWidth + 8, 64)))
+        rankTarget.frame = CGRect(x: max(0, facts.frame.minX - 4), y: max(0, image.frame.maxY - 44),
+                                  width: hitWidth, height: min(44, image.frame.height))
         videoIcon.frame = CGRect(x: 8, y: 8, width: 25, height: 25)
         selectionBadge193.frame = CGRect(x: max(4, bounds.width - 32), y: max(4, image.frame.maxY - 32), width: 24, height: 24)
         protectedBadge193.frame = CGRect(x: max(4, bounds.width - 24), y: 8, width: 16, height: 18)
@@ -157,6 +170,6 @@ final class MediaCell: UICollectionViewCell {
         syncBadge.backgroundColor = received ? UIColor.systemTeal.withAlphaComponent(0.88) : UIColor(white: 0, alpha: 0.58)
     }
     override func prepareForReuse() {
-        super.prepareForReuse(); selection193(active: false, selected: false); represented = ""; protectedBadge193.isHidden = true; syncBadge.isHidden = true; image.image = nil; videoLayer.player = nil; videoLayer.opacity = 0; facts.text = ""; rankText = nil; transform = .identity; layer.transform = CATransform3DIdentity; layer.zPosition = 0
+        super.prepareForReuse(); rankTarget.isHidden = true; selection193(active: false, selected: false); represented = ""; protectedBadge193.isHidden = true; syncBadge.isHidden = true; image.image = nil; videoLayer.player = nil; videoLayer.opacity = 0; facts.text = ""; rankText = nil; transform = .identity; layer.transform = CATransform3DIdentity; layer.zPosition = 0
     }
 }

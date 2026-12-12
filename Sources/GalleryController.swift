@@ -41,7 +41,12 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private var collectionFilter341 = "favorite"
     private let dock341 = UITabBarController()
     private let dockTouch341 = GalleryDockTouchSurface341()
-    private let collectionGlass341 = NativeGlass193()
+    private var movingRank = false
+    private weak var rankConfirm: UIAlertAction?
+    @objc private func validateRank(_ field: UITextField) {
+        let rank = Int(field.text ?? "") ?? 0
+        rankConfirm?.isEnabled = rank > 0 && rank <= shown.count
+    }
     private let collectionTabs341 = UISegmentedControl(items: [])
     private let morePage341 = UIScrollView()
     private var sortingTitles: [String] { [Strings.text("拍摄时间 · 新到旧", "Capture date · newest first", "撮影日 · 新しい順", "拍攝日期 · 由新到舊"), Strings.text("拍摄时间 · 旧到新", "Capture date · oldest first", "撮影日 · 古い順", "拍攝日期 · 由舊到新"), Strings.text("最多观看", "Most viewed", "閲覧回数順", "最多觀看"), Strings.text("名称 A–Z", "Name A–Z", "名前 A–Z", "名稱 A–Z"), Strings.text("最新导入", "Recently imported", "最近読み込んだ順", "最近匯入")] }
@@ -98,6 +103,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         gridPinch = pinch
         collection.addGestureRecognizer(pinch)
         let reorder = UILongPressGestureRecognizer(target: self, action: #selector(reorder(_:)))
+        reorder.minimumPressDuration = 0.32
         reorder.delegate = self
         collection.addGestureRecognizer(reorder)
         collection.dataSource = self; collection.delegate = self; collection.prefetchDataSource = self; collection.allowsMultipleSelection = true
@@ -182,9 +188,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         headerChrome.frame = CGRect(x: 0, y: 0, width: view.bounds.width,
                                     height: safe.top + (collectionPage ? 116 : 51))
         let switchWidth = min(260, max(0, view.bounds.width - safe.left - safe.right - 44))
-        collectionGlass341.frame = CGRect(x: (view.bounds.width - switchWidth) / 2,
+        collectionTabs341.frame = CGRect(x: (view.bounds.width - switchWidth) / 2,
                                           y: safe.top + 62, width: switchWidth, height: 47)
-        collectionTabs341.frame = collectionGlass341.contentView.bounds.insetBy(dx: 6, dy: 6)
         dockTouch341.frame = foreground.bounds
         dock341.view.frame = dockTouch341.bounds
         morePage341.frame = CGRect(x: safe.left, y: 0,
@@ -287,7 +292,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         }
     }
     #endif
-    override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); galleryVisible = false; stopMotion(); previews.values.forEach { $0.pause() } }
+    override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); galleryVisible = false; stopRailMotion(restore: false); stopMotion(); previews.values.forEach { $0.pause() } }
     deinit { display?.invalidate(); NotificationCenter.default.removeObserver(self) }
     private var dark: Bool {
         switch storage.state.settings.appearance { case .dark: return true; case .light: return false; case .system: if #available(iOS 13, *) { return (viewIfLoaded?.window?.traitCollection ?? traitCollection).userInterfaceStyle == .dark }; return false }
@@ -298,6 +303,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
 
         let accent = Theme.accent(storage.state.settings.accentHex)
         view.tintColor = accent
+        dock341.tabBar.tintColor = accent
         panel.progress.progressTintColor = accent
         refreshThemeColors()
     }
@@ -345,6 +351,12 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
 
     }
     func reload() {
+        stopRailMotion(restore: false)
+        if movingRank { collection.cancelInteractiveMovement(); movingRank = false }
+        if filter == "star" || filter == "favorite" { collectionFilter341 = filter }
+        let tab = filter == "videos" ? 1 : (filter == "star" || filter == "favorite") ? 2
+            : (filter == "more341" || filter.hasPrefix("folder:")) ? 3 : 0
+        if dock341.selectedIndex != tab { dock341.selectedIndex = tab }
         let records = storage.state.records
         for (index, title) in [Strings.all, Strings.videos, galleryCollectionTitle341, galleryMoreTitle341].enumerated() {
             dock341.viewControllers?.first(where: { $0.tabBarItem.tag == index })?.tabBarItem.title = title
@@ -354,7 +366,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         gridViewport.isHidden = filter == "more341"
         morePage341.isHidden = filter != "more341"
         moreButton.isHidden = filter == "more341"
-        collectionGlass341.isHidden = (filter != "favorite" && filter != "star") || selecting193
+        collectionTabs341.isHidden = (filter != "favorite" && filter != "star") || selecting193
         collectionTabs341.selectedSegmentIndex = filter == "star" ? 1 : 0
         dockTouch341.isHidden = selecting193
         if filter == "more341" {
@@ -436,6 +448,11 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         else { collectionView.deselectItem(at: indexPath, animated: false) }
         cell.represented = id; cell.showName = false; cell.contentView.layer.cornerRadius = layout.square ? (p.roundedSquare ? 6 : 0) : 9; cell.image.contentMode = layout.square ? .scaleAspectFill : .scaleAspectFit; cell.name.textColor = Theme.text(dark)
         cell.name.text = nil
+        cell.rankTarget.isHidden = selecting193 || filter != "star"
+        cell.rankTarget.accessibilityLabel = Strings.text("移至指定名次", "Move to rank", "順位を指定", "移至指定名次")
+        cell.rankTarget.accessibilityValue = "\(indexPath.item + 1)"
+        cell.rankTarget.removeTarget(self, action: #selector(chooseRank(_:)), for: .touchUpInside)
+        cell.rankTarget.addTarget(self, action: #selector(chooseRank(_:)), for: .touchUpInside)
         var facts: [String] = []
         if filter == "star" { facts.append("#\(indexPath.item + 1)") }
         if p.showDuration && asset.mediaType == .video { facts.append(time(previews[id]?.currentTime().seconds ?? 0) + " / " + time(asset.duration)) }
@@ -538,6 +555,12 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     private var visiblePosterTokens: [ObjectIdentifier: UUID] = [:]
 
     private var draggingRail193 = false
+    private var railFrames: CADisplayLink?
+    private var railGrabY: CGFloat = 0
+    private var railFraction: CGFloat = 0
+    private var railFrom: CGFloat = 0
+    private var railStart: CFTimeInterval = 0
+    private var railSettling = false
     private func setRailDragging193(_ dragging: Bool) {
         guard draggingRail193 != dragging else { return }
         draggingRail193 = dragging
@@ -557,7 +580,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         guard !scrollRail.isHidden else { scrollDateMaterial.isHidden = true; return }
         let thumbHeight: CGFloat = min(height, 48)
         let top = collection.contentOffset.y + collection.contentInset.top
-        let fraction = min(1, max(0, top / span))
+        let fraction = draggingRail193 ? railFraction : min(1, max(0, top / span))
         let y = fraction * (height - thumbHeight)
         scrollThumb.bounds = CGRect(x: 0, y: 0, width: 28, height: thumbHeight)
         scrollThumb.center = CGPoint(x: 17, y: y + thumbHeight / 2)
@@ -577,42 +600,108 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             scrollDate.frame = scrollDateMaterial.bounds.insetBy(dx: 8, dy: 0)
         }
     }
+    private func stopRailMotion(restore: Bool) {
+        railFrames?.invalidate()
+        railFrames = nil
+        railSettling = false
+        guard draggingRail193 else { return }
+        setRailDragging193(false)
+        scrollDateMaterial.isHidden = true
+        guard restore && galleryVisible else { return }
+        updateScrollRail193()
+        GalleryWorkBudget.prioritizeInteraction(for: 1.5)
+        collection.layoutIfNeeded()
+        let paths = collection.indexPathsForVisibleItems.sorted()
+        for path in paths where shown.indices.contains(path.item) {
+            guard let cell = collection.cellForItem(at: path) as? MediaCell else { continue }
+            loadVisiblePoster(cell, asset: shown[path.item])
+        }
+        if let first = paths.first?.item, let last = paths.last?.item {
+            for index in [first - 2, first - 1, last + 1, last + 2] where shown.indices.contains(index) {
+                _ = repository.visiblePreview(shown[index]) { _ in }
+            }
+        }
+
+        updatePreviews()
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if scrollView === collection && railSettling { stopRailMotion(restore: true) }
+    }
+
+    @objc private func advanceRail(_ link: CADisplayLink) {
+        guard link === railFrames else { return }
+        guard galleryVisible, !scrollRail.isHidden, sidebar193 == nil,
+              !pinchInProgress, scrollSpan193 > 0 else {
+            stopRailMotion(restore: galleryVisible)
+            return
+        }
+        let target = railFraction * scrollSpan193 - collection.contentInset.top
+        let offset = GalleryScrollRail.position(from: railFrom, to: target,
+            elapsed: max(link.targetTimestamp - link.timestamp, link.targetTimestamp - railStart),
+            viewport: collection.bounds.height)
+        collection.setContentOffset(CGPoint(x: collection.contentOffset.x, y: offset), animated: false)
+        if offset == target {
+            link.invalidate()
+            railFrames = nil
+            if railSettling { stopRailMotion(restore: true) }
+        }
+    }
+
     @objc private func scrubGallery193(_ gesture: UILongPressGestureRecognizer) {
-        let moving = (gesture.state == .began || gesture.state == .changed)
-            && !scrollRail.isHidden && sidebar193 == nil && !pinchInProgress
-        let wasDragging = draggingRail193
-        if moving && !wasDragging {
+        guard !scrollRail.isHidden, sidebar193 == nil, !pinchInProgress,
+              scrollSpan193 > 0, galleryVisible else {
+            stopRailMotion(restore: galleryVisible)
+            return
+        }
+        let y = gesture.location(in: scrollRail).y
+        let height = scrollThumb.bounds.height
+        let travel = max(1, scrollRail.bounds.height - height)
+        switch gesture.state {
+        case .began:
+            railFrames?.invalidate()
+            railFrames = nil
+            railSettling = false
+            collection.setContentOffset(collection.contentOffset, animated: false)
+            railFraction = min(1, max(0, (collection.contentOffset.y + collection.contentInset.top) / scrollSpan193))
+            railGrabY = y - railFraction * travel
             wantedPreviewIDs.removeAll()
             previews.values.forEach { $0.pause() }
-        }
-        setRailDragging193(moving)
-        guard moving else {
-            scrollDateMaterial.isHidden = true
-            if wasDragging {
-                GalleryWorkBudget.prioritizeInteraction(for: 1.5)
-                collection.layoutIfNeeded()
-                let paths = collection.indexPathsForVisibleItems.sorted()
-                for path in paths where shown.indices.contains(path.item) {
-                    guard let cell = collection.cellForItem(at: path) as? MediaCell else { continue }
-                    loadVisiblePoster(cell, asset: shown[path.item])
-                }
-                if let first = paths.first?.item, let last = paths.last?.item {
-                    for index in [first - 2, first - 1, last + 1, last + 2] where shown.indices.contains(index) {
-                        _ = repository.visiblePreview(shown[index]) { _ in }
-                    }
-                }
-                updatePreviews()
-            }
+            setRailDragging193(true)
+            scrollDateMaterial.isHidden = false
+            updateScrollRail193()
+            return
+        case .changed, .ended:
+            guard draggingRail193 else { return }
+        default:
+            stopRailMotion(restore: true)
             return
         }
         GalleryWorkBudget.prioritizeInteraction()
-        let half = scrollThumb.bounds.height / 2
-        let y = gesture.location(in: scrollRail).y
-        let fraction = min(1, max(0, (y - half) / max(1, scrollRail.bounds.height - 2 * half)))
-        scrollDateMaterial.isHidden = false
-        collection.setContentOffset(CGPoint(x: collection.contentOffset.x, y: fraction * scrollSpan193 - collection.contentInset.top), animated: false)
-        updateScrollRail193()
+        let next = min(1, max(0, (y - railGrabY) / travel))
+        if next != railFraction {
+            railFraction = next
+            railFrom = collection.contentOffset.y
+            railStart = CACurrentMediaTime()
+            if storage.state.settings.reducedMotion || UIAccessibility.isReduceMotionEnabled {
+                railFrames?.invalidate()
+                railFrames = nil
+                let target = next * scrollSpan193 - collection.contentInset.top
+                collection.setContentOffset(CGPoint(x: collection.contentOffset.x, y: target), animated: false)
+            } else if railFrames == nil {
+                let link = CADisplayLink(target: self, selector: #selector(advanceRail(_:)))
+                link.preferredFramesPerSecond = view.window?.screen.maximumFramesPerSecond ?? 0
+                railFrames = link
+                link.add(to: .main, forMode: .common)
+            }
+            updateScrollRail193()
+        }
+        if gesture.state == .ended {
+            railSettling = true
+            if railFrames == nil { stopRailMotion(restore: true) }
+        }
     }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateScrollRail193()
         guard !previewScheduled else { return }; previewScheduled = true
@@ -939,7 +1028,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         dock341.delegate = self
         dock341.view.backgroundColor = .clear
         dock341.tabBar.isTranslucent = true
-        if #available(iOS 13, *) { dock341.tabBar.tintColor = .label }
+        if #available(iOS 13, *) { dock341.tabBar.tintColor = Theme.accent(storage.state.settings.accentHex) }
 
         dockTouch341.tabBar = dock341.tabBar
         foreground.addSubview(dockTouch341)
@@ -949,8 +1038,8 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         collectionTabs341.insertSegment(withTitle: rankingTitle341, at: 1, animated: false)
         collectionTabs341.accessibilityIdentifier = "gallery.collection.sections"
         collectionTabs341.addTarget(self, action: #selector(selectCollection341), for: .valueChanged)
-        collectionGlass341.contentView.addSubview(collectionTabs341)
-        headerChrome.addSubview(collectionGlass341)
+        // The system segmented control owns the whole material, including its selection.
+        headerChrome.addSubview(collectionTabs341)
 
         morePage341.isHidden = true
         morePage341.alwaysBounceVertical = true
@@ -1059,10 +1148,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
             stack.widthAnchor.constraint(equalTo: morePage341.frameLayoutGuide.widthAnchor, constant: -36)
         ])
 
-        var actions: [(String, String, () -> Void)] = [
-            (Strings.photos, "photo", { [weak self] in self?.showGalleryPage341("photos") })
-        ]
-        actions += secondaryRows341()
+        let actions = secondaryRows341()
         section341(Strings.text("图库与工具", "Library and tools", "ライブラリとツール", "圖庫與工具"), in: stack)
         for (label, icon, action) in actions { stack.addArrangedSubview(moreRow341(label, symbol: icon, action: action)) }
         section341(Strings.text("我的文件夹", "My Folders", "マイフォルダー", "我的資料夾"), in: stack)
@@ -1128,7 +1214,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         let pages = [("all", Strings.all, "square.grid.2x2"), ("photos", Strings.photos, "photo"),
                      ("videos", Strings.videos, "video"), ("favorite", Strings.text("喜爱", "Favorites", "お気に入り", "喜愛"), "heart"), ("star", Strings.text("排行榜", "Ranking", "ランキング", "排行榜"), "chart.bar")]
         sidebarRows193 = pages.map { id, label, icon in
-            (label, icon, { [weak self] in self?.filter = id; self?.reload() })
+            (label, icon, { [weak self] in self?.showGalleryPage341(id) })
         }
         let privateMode = storage.envelope.privateMode
         sidebarRows193 += secondaryRows341()
@@ -1344,24 +1430,90 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
     func collectionView(_ collectionView: UICollectionView, canMoveItemAt indexPath: IndexPath) -> Bool { !selecting193 && filter == "star" }
     func collectionView(_ collectionView: UICollectionView, moveItemAt source: IndexPath, to destination: IndexPath) {
         guard filter == "star", shown.indices.contains(source.item), shown.indices.contains(destination.item) else { return }
-        let item = shown.remove(at: source.item); shown.insert(item, at: destination.item)
+        guard source != destination, storage.isUnlocked193 else { return }
+        let previous = shown
+        shown = GalleryRules122.move(previous, from: source.item, to: destination.item)
+        let records = storage.state.records
         storage.update { state in
-            for (rank, asset) in shown.enumerated() { var record = state.records[asset.localIdentifier] ?? MediaRecord(); record.favoriteRank122 = rank; state.records[asset.localIdentifier] = record }
+            for (rank, asset) in shown.enumerated() {
+                let id = asset.localIdentifier
+                state.records[id]?.favoriteRank122 = rank
+            }
         }
-        try? storage.save(); layout.ratios = shown.map { CGFloat(max(1, $0.pixelWidth)) / CGFloat(max(1, $0.pixelHeight)) }
-        DispatchQueue.main.async { [weak self] in self?.collection.reloadData(); self?.updatePreviews() }
-    }
-    @objc private func reorder(_ gesture: UILongPressGestureRecognizer) {
-        if filter != "star" || selecting193 {
-            // Enter multi-select explicitly; a pinch may start with one finger.
+        do { try storage.save() }
+        catch {
+            shown = previous
+            storage.update { state in
+                for asset in previous {
+                    let id = asset.localIdentifier
+                    state.records[id]?.favoriteRank122 = records[id]?.favoriteRank122
+                }
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.reload()
+                self?.selectionFailure193(error)
+            }
             return
         }
-        guard filter == "star" else { return }
+        layout.ratios = shown.map { CGFloat(max(1, $0.pixelWidth)) / CGFloat(max(1, $0.pixelHeight)) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.filter == "star", !self.movingRank else { return }
+            self.collection.reloadData()
+            self.updatePreviews()
+        }
+    }
+
+    @objc private func chooseRank(_ button: UIButton) {
+        guard filter == "star", !selecting193, !movingRank, presentedViewController == nil,
+              let cell = collection.visibleCells.compactMap({ $0 as? MediaCell }).first(where: { $0.rankTarget === button }),
+              let path = collection.indexPath(for: cell) else { return }
+        let id = cell.represented
+        let dialog = UIAlertController(title: Strings.text("移至指定名次", "Move to rank", "順位を指定", "移至指定名次"),
+                                       message: "1 – \(shown.count)", preferredStyle: .alert)
+        dialog.addTextField { field in
+            field.keyboardType = .numberPad
+            field.placeholder = "\(path.item + 1)"
+        }
+        let move: (Int) -> Void = { [weak self] rank in
+            guard let self, self.storage.isUnlocked193, self.filter == "star", !self.selecting193, rank > 0, rank <= self.shown.count,
+                  let old = self.shown.firstIndex(where: { $0.localIdentifier == id }) else { return }
+            let target = IndexPath(item: rank - 1, section: 0)
+            self.collectionView(self.collection, moveItemAt: IndexPath(item: old, section: 0), to: target)
+            guard self.shown[target.item].localIdentifier == id else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.filter == "star", self.shown.indices.contains(target.item),
+                      self.shown[target.item].localIdentifier == id else { return }
+                self.collection.scrollToItem(at: target, at: .centeredVertically, animated: !UIAccessibility.isReduceMotionEnabled)
+            }
+        }
+        dialog.addAction(UIAlertAction(title: Strings.text("置顶", "Move to top", "先頭に移動", "置頂"), style: .default) { _ in move(1) })
+        let confirm = UIAlertAction(title: Strings.text("移动", "Move", "移動", "移動"), style: .default) { [weak dialog] _ in
+            if let rank = Int(dialog?.textFields?.first?.text ?? "") { move(rank) }
+        }
+        confirm.isEnabled = false
+        rankConfirm = confirm
+        dialog.textFields?.first?.addTarget(self, action: #selector(validateRank(_:)), for: .editingChanged)
+        dialog.addAction(confirm)
+        dialog.addAction(UIAlertAction(title: Strings.cancel, style: .cancel))
+        present(dialog, animated: true)
+    }
+
+    @objc private func reorder(_ gesture: UILongPressGestureRecognizer) {
+        let point = gesture.location(in: collection)
         switch gesture.state {
-        case .began: if let path = collection.indexPathForItem(at: gesture.location(in: collection)) { collection.beginInteractiveMovementForItem(at: path) }
-        case .changed: collection.updateInteractiveMovementTargetPosition(gesture.location(in: collection))
-        case .ended: collection.endInteractiveMovement()
-        default: collection.cancelInteractiveMovement()
+        case .began:
+            guard filter == "star", !selecting193, !pinchInProgress,
+                  let path = collection.indexPathForItem(at: point) else { return }
+            stopRailMotion(restore: true)
+            movingRank = collection.beginInteractiveMovementForItem(at: path)
+            if movingRank { UISelectionFeedbackGenerator().selectionChanged() }
+        case .changed where movingRank:
+            collection.updateInteractiveMovementTargetPosition(point)
+        case .ended where movingRank:
+            movingRank = false
+            collection.endInteractiveMovement()
+        default:
+            if movingRank { collection.cancelInteractiveMovement(); movingRank = false }
         }
     }
     private func beginSelection193() {
@@ -1374,7 +1526,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         selectionMore.isHidden = !selecting193
         navButton.isHidden = !selecting193
         dockTouch341.isHidden = selecting193
-        collectionGlass341.isHidden = selecting193 || (filter != "favorite" && filter != "star")
+        collectionTabs341.isHidden = selecting193 || (filter != "favorite" && filter != "star")
         navButton.accessibilityLabel = selecting193 ? "退出多选" : "导航菜单"
         moreButton.accessibilityLabel = selecting193 ? "管理所选项目" : "更多选项"
         selectionMore.accessibilityLabel = "切换全选"
@@ -1542,7 +1694,7 @@ final class GalleryController: UIViewController, UICollectionViewDataSource, UIC
         scheduleDuplicateAnalysis()
         #endif
     }
-    @objc private func enteredBackground() { galleryVisible = false; stopMotion(); previews.values.forEach { $0.pause() }; if let record = clock.finish() { storage.update { $0.sessions.append(record) } }; try? storage.save() }
+    @objc private func enteredBackground() { galleryVisible = false; stopRailMotion(restore: false); stopMotion(); previews.values.forEach { $0.pause() }; if let record = clock.finish() { storage.update { $0.sessions.append(record) } }; try? storage.save() }
     func showRelease() {
         guard storage.state.settings.seenRelease != Release.version else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in

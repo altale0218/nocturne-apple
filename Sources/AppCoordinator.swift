@@ -103,6 +103,11 @@ final class AppCoordinator {
             window.rootViewController?.present(warning, animated: true)
             return
         }
+        if target.envelope.privateMode, let ordinary = storage, !ordinary.envelope.privateMode,
+           ordinary.isUnlocked193 {
+            let appearance = ordinary.state.settings
+            target.update { $0.settings.inheritGalleryAppearance(from: appearance) }
+        }
         repository?.lock()
         storage?.lock()
         enter(target)

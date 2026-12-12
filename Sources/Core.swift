@@ -44,6 +44,24 @@ struct Preferences: Codable {
     var sortGallery199: Int?
     var biometricAsked193: Bool?
     var sourceScope193: String?
+    // Presentation only. Never share authentication, sync or library scope.
+    mutating func inheritGalleryAppearance(from source: Preferences) {
+        appearance = source.appearance
+        accentHex = source.accentHex
+        customAccentColors = source.customAccentColors
+        chrome = source.chrome
+        reducedMotion = source.reducedMotion
+        blurRadius = source.blurRadius
+        sceneSpeed = source.sceneSpeed
+        sceneTravel = source.sceneTravel
+        showViews = source.showViews
+        showDuration = source.showDuration
+        showNames = source.showNames
+        gallerySize122 = source.gallerySize122
+        squareTiles193 = source.squareTiles193
+        roundedSquare193 = source.roundedSquare193
+        groupDates199 = source.groupDates199
+    }
     var squareTiles: Bool { squareTiles193 ?? true }
     var roundedSquare: Bool { roundedSquare193 ?? true }
     var sizePreset: Int { max(0, min(5, gallerySize122 ?? 1)) }
@@ -125,13 +143,13 @@ final class SessionClock {
 }
 enum Release {
     static let history = "Nocturne 1.5.63\n补齐浏览器、软件更新及相册同步的语言显示。\n\nNocturne 1.5.62\n本地化图库菜单、日期分组和同步主要入口，改用系统玻璃日期浮标和按需查看器模糊。\n\nNocturne 1.5.61\n减轻 iPad 查看器状态栏遮色，对齐相似视频时长容差和同步删除记录的核对顺序。\n\nNocturne 1.5.60\n全屏查看时移除顶部模糊和留白，改善 iPad 顶部模糊。\n\nNocturne 1.5.59\n设置采用系统胶囊开关，保留实时玻璃反馈。\n\nNocturne 1.5.58\n修正 iPad 顶部模糊范围并补齐设置语言。\n\nNocturne 1.5.57\n修复状态栏和查看器配色，恢复 iPad 软件更新图标，降低播放和菜单的后台开销。\n\nNocturne 1.5.56\n优化浏览器边缘与工具栏，更新同步底栏。\n\nNocturne 1.5.41\n增加 Android 原件备份核验。\n\nNocturne 1.5.40\n按实际文件盘点实况归档，并可联网回读相册。\n\nNocturne 1.5.39\n修复设置页的编译兼容性。\n\nNocturne 1.5.38\n加入实况原件归档释放和 20 秒灵动岛测试。软件更新移至图库侧栏。\n\nNocturne 1.5.37\n优先加载屏上缩略图，修正换页闪屏，加入实时活动开关。\n\nNocturne 1.5.36\n双向累计同步进度、查重诊断、存储明细和重签更新校验。\n\nNocturne 1.5.35\n原件核验、查看器和图库快滚改进。\n\nNocturne 1.5.34\n双向查重报告、图库快滚和 Private 转入改进。\n\nNocturne 1.5.33\n优化查看器滑动、实况按钮和设置搜索。\n\nNocturne 1.5.32\n加入 iOS 软件更新和长按菜单。\n\nNocturne 1.5.31\n普通相册先按原件查重、测速并确认，缩小图库间距。\n\nNocturne 1.5.30\n区分配对和连接页，显示传输失败阶段，补齐更新历史。\n\nNocturne 1.5.29\n已配对设备断线后在相同范围内重连，精简设备选择。\n\nNocturne 1.5.28\n分别核验每次 Android 配对连接，区分身份不一致的阶段。\n\nNocturne 1.5.27\n为附近设备提供独立配对卡片，加入崩溃报告上传。\n\nNocturne 1.5.26\n显示 Android 拒绝配对的具体原因。\n\nNocturne 1.5.25\n图库子页面改用横向转场，并显示配对失败阶段。\n\nNocturne 1.5.24\n细化连接与配对诊断，调整图库交互。\n\nNocturne 1.5.23\n调整图库手势、导航与同步界面。\n\nNocturne 1.5.22\n与 Android 对齐部分图库设置和 Private 功能。\n\nNocturne 1.5.21\n加入同步实时活动，连接时核对普通图库范围。\n\nNocturne 1.5.20\n调整查看器，验证整库同步连接。\n\nNocturne 1.5.19\n调整查看器手势、菜单锚点和预览条拖动。\n\nNocturne 1.5.18\n支持接收 Android 普通图库，调整 Apple 图库控件。\n\nNocturne 1.5.17\n直接进入普通图库，调整图库、查看器和同步。\n\nNocturne 1.5.16\n建立 Apple 客户端源码基线。"
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.69"
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.5.70"
     static var notes: String {
         "Nocturne \(version)\n\n" + Strings.text(
-            "增加系统悬浮底栏。收藏顶部可切换喜爱和排行榜；设置、Private 与我的文件夹移入独立的更多页。图库和查看器的操作菜单照常使用。",
-            "Added the system floating tab bar, a Favorites and Ranking switch in Collections, and a dedicated More page with Settings, Private and My Folders. Gallery and viewer action menus remain available.",
-            "システムのフローティングタブを追加しました。コレクション上部でお気に入りとランキングを切り替え、設定、Private、マイフォルダーは独立した「その他」画面で開けます。操作メニューは従来どおりです。",
-            "新增系統懸浮底部列。收藏上方可以切換喜愛和排行榜；設定、Private 與我的資料夾位於獨立的更多頁。圖庫與檢視器的操作選單照常使用。")
+            "收藏顶栏改用单层系统控件，排行榜支持置顶和指定名次。优化日期条拖动、主题色、Private 外观与双向同步进度。",
+            "Simplified the Collections bar, added precise ranking and improved date scrolling, theme consistency and sync progress.",
+            "コレクションの表示を整理し、順位指定と先頭への移動に対応。日付スクロール、配色、同期進捗を改善しました。",
+            "收藏頂欄改用單層系統控制項，排行榜支援置頂和指定名次。改善日期捲動、主題色、Private 外觀及雙向同步進度。")
     }
 }
 enum Strings {
@@ -183,7 +201,7 @@ enum GalleryRules122 {
             return left == right ? original[$0]! < original[$1]! : left < right
         }
     }
-    static func move(_ ids: [String], from: Int, to: Int) -> [String] {
+    static func move<Item>(_ ids: [Item], from: Int, to: Int) -> [Item] {
         guard ids.indices.contains(from), ids.indices.contains(to) else { return ids }
         var ordered = ids; let id = ordered.remove(at: from); ordered.insert(id, at: to); return ordered
     }

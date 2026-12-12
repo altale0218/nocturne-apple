@@ -11,6 +11,18 @@ import XCTest
 @testable import Nocturne
 
 final class NocturneTests: XCTestCase {
+    @MainActor
+    func testGalleryRailRetargetAndSettle() {
+        for target: CGFloat in [60, 240, 3000, 1000000] {
+            let first = GalleryScrollRail.position(from: 0, to: target, elapsed: 0.008, viewport: 800)
+            XCTAssertGreaterThan(first, 0)
+            XCTAssertLessThan(first, target)
+            let reversed = GalleryScrollRail.position(from: first, to: 0, elapsed: 0.016, viewport: 800)
+            XCTAssertLessThan(reversed, first)
+            XCTAssertGreaterThan(reversed, 0)
+            XCTAssertEqual(GalleryScrollRail.position(from: first, to: target, elapsed: 0.084, viewport: 800), target)
+        }
+    }
 
     @MainActor
     func testGalleryFloatingDockRoutesToCollectionsAndStandaloneMore() throws {
@@ -34,12 +46,22 @@ final class NocturneTests: XCTestCase {
         XCTAssertTrue(more.isHidden)
         controller.tabBarController(dock, didSelect: tabs[2])
         XCTAssertEqual(sections.numberOfSegments, 2)
+        XCTAssertFalse(sections.isHidden)
+        XCTAssertEqual(dock.selectedIndex, 2)
+        var ancestor = sections.superview
+        while let current = ancestor {
+            XCTAssertFalse(current is NativeGlass193)
+            ancestor = current.superview
+        }
         sections.selectedSegmentIndex = 1
         sections.sendActions(for: .valueChanged)
         XCTAssertTrue(more.isHidden)
         controller.tabBarController(dock, didSelect: tabs[3])
         XCTAssertFalse(more.isHidden)
+        XCTAssertTrue(sections.isHidden)
+        XCTAssertEqual(dock.selectedIndex, 3)
         controller.tabBarController(dock, didSelect: tabs[0])
+        XCTAssertEqual(dock.selectedIndex, 0)
         XCTAssertTrue(more.isHidden)
     }
 
@@ -64,6 +86,13 @@ final class NocturneTests: XCTestCase {
         let scroll = try XCTUnwrap(find("album-sync-scroll", in: view) as? UIScrollView)
         XCTAssertEqual(tabs.numberOfSegments, 4)
         XCTAssertTrue(card.isHidden)
+        for id in ["album-sync-overall", "album-sync-outgoing", "album-sync-incoming"] {
+            let bar = try XCTUnwrap(find(id, in: card) as? UIProgressView)
+            let row = try XCTUnwrap(bar.superview as? UIStackView)
+            XCTAssertEqual(row.directionalLayoutMargins.leading, 12)
+            XCTAssertEqual(row.directionalLayoutMargins.trailing, 12)
+            XCTAssertTrue(row.isLayoutMarginsRelativeArrangement)
+        }
         tabs.selectedSegmentIndex = 2
         tabs.sendActions(for: .valueChanged)
         XCTAssertFalse(card.isHidden)
@@ -859,7 +888,41 @@ final class NocturneTests: XCTestCase {
         XCTAssertEqual(GalleryRules122.rowCount(remaining: 3, columns: 2), 3)
         XCTAssertEqual(GalleryRules122.rowCount(remaining: 5, columns: 4), 3)
     }
+    func testPrivateInheritsOnlyGalleryAppearance() {
+        var daily = Preferences(), secret = Preferences()
+        daily.accentHex = "#356F67"
+        daily.showDuration = false
+        daily.automaticSync = true
+        daily.sourceScope193 = "ordinary"
+        secret.automaticSync = false
+        secret.biometricAsked193 = true
+        secret.sourceScope193 = "private"
+        secret.inheritGalleryAppearance(from: daily)
+        XCTAssertEqual(secret.accentHex, daily.accentHex)
+        XCTAssertFalse(secret.showDuration)
+        XCTAssertFalse(secret.automaticSync)
+        XCTAssertEqual(secret.biometricAsked193, true)
+        XCTAssertEqual(secret.sourceScope193, "private")
+    }
+
+    func testPagedManifestAndTransferTotals() throws {
+        for offset in stride(from: 0, to: 1000, by: 128) {
+            let checked = min(1000, offset + 128)
+            XCTAssertEqual(try XCTUnwrap(AppleAlbumTransferMetrics.manifestFraction(checked: checked, total: 1000)),
+                           Float(checked) / 1000, accuracy: 0.0001)
+        }
+        let page = try XCTUnwrap(AppleAlbumTransferMetrics(done: 50, total: 100, rate: 0, inventory: nil))
+        let cursor = page.cumulative(previous: 512, approved: 700)
+        XCTAssertEqual(cursor.total, 700)
+        XCTAssertEqual(cursor.done, 512)
+        XCTAssertNil(AppleAlbumTransferMetrics.manifestFraction(checked: 1, total: 0))
+    }
+
     func testRankingUsesFavoritesOnlyAndPersistsDragOrder() throws {
+        let ids = Array(1...1000)
+        let moved = GalleryRules122.move(ids, from: 999, to: 0)
+        XCTAssertEqual(moved.first, 1000)
+        XCTAssertEqual(GalleryRules122.move(moved, from: 0, to: 999), ids)
         var a = MediaRecord(); a.favorite = true; a.favoriteRank122 = 1
         var b = MediaRecord(); b.favorite = true; b.favoriteRank122 = 0
         let records = ["a": a, "b": b, "not-favorite": MediaRecord()]

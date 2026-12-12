@@ -125,6 +125,16 @@ struct AppleAlbumTransferMetrics {
         }
     }
 
+    static func manifestFraction(checked: Int, total: Int) -> Float? {
+        guard total > 0, (0...total).contains(checked) else { return nil }
+        return Float(checked) / Float(total)
+    }
+
+    func cumulative(previous: Int64, approved: Int64) -> (done: Int64, total: Int64) {
+        let limit = approved > 0 ? approved : total
+        return (min(limit, max(previous, done)), limit)
+    }
+
     var fraction: Float { Float(Double(done) / Double(total)) }
 }
 
@@ -214,6 +224,7 @@ private struct AppleAlbumSession {
         var preparation: Int? = nil
         var approvedSend: Int64? = nil
         var approvedReceive: Int64? = nil
+        var restarting = false
     }
 
     let storage: SecureStorage
@@ -342,7 +353,7 @@ private struct AppleAlbumSession {
                               archiveAudit: XiaomiOriginalArchive.AndroidAudit? = nil) async throws -> String {
         try Task.checkCancellation()
         try storage.validateResourceLease193(lease)
-        progress(TransferStatus(message: "等待 Android 确认相册范围…"))
+        progress(TransferStatus(message: "等待 Android 确认相册范围…", restarting: resuming))
         let channel: AppleSyncTransport.Channel
         do { channel = try await AppleSyncTransport.authenticate(peer, local: local, resuming: resuming) }
         catch {
@@ -386,8 +397,11 @@ private struct AppleAlbumSession {
             }
             try await channel.sendObject(1, Self.control("scope-commit195", context))
             let indexProgress: ((String, Int, Int) -> Void)? = (ready["albumIndexProgress1"] as? Bool == true) ? { stage, done, total in
-                let action = stage == "hash" ? "Android 正在生成原件指纹" : "Android 正在回读本机候选原件"
-                progress(TransferStatus(message: "\(action) · 已查 \(done)/\(total) · 剩余 \(max(0, total - done))", itemProgress: Self.itemProgress(done, total), preparation: stage == "hash" ? 2 : 1))
+                // Older peers report only local candidate counts here. The manifest
+                // callbacks alone own the outgoing cursor, including partial pages.
+                guard stage == "hash" else { return }
+                let action = "Android 正在生成原件指纹"
+                progress(TransferStatus(message: "\(action) · 已查 \(done)/\(total) · 剩余 \(max(0, total - done))", itemProgress: Self.itemProgress(done, total), preparation: 2))
             } : nil
             await channel.beginOrdinaryAlbumTransfer(indexProgress: indexProgress)
             if androidTarget != nil && catalog.source == nil {
@@ -445,7 +459,7 @@ private struct AppleAlbumSession {
             var outbound = MobileAlbumTransfer.PreviewTotals(), inbound = MobileAlbumTransfer.PreviewTotals()
             if let source = catalog.source {
                 outbound = try await MobileAlbumTransfer.previewSend(source, channel: channel) { done, active, total in
-                    progress(TransferStatus(message: "核对发送项目 · 已查 \(done) · 正在核对 \(active) · 待查 \(max(0, total - done - active))", itemProgress: Self.itemProgress(done, total), preparation: 1))
+                    progress(TransferStatus(message: "核对发送项目 · 已查 \(done)/\(total) 项 · 正在核对 \(active) 项", itemProgress: Self.itemProgress(done, total), preparation: 1))
                 }
                 source.rewindForReconnect()
             }
@@ -456,7 +470,7 @@ private struct AppleAlbumSession {
                 }
             } else if let target = catalog.target {
                 inbound = try await MobileAlbumTransfer.previewReceive(target, channel: channel) { done, active, total in
-                    progress(TransferStatus(message: "核对接收项目 · 已查 \(done) · 正在核对 \(active) · 待查 \(max(0, total - done - active))", itemProgress: Self.itemProgress(done, total), preparation: 2))
+                    progress(TransferStatus(message: "核对接收项目 · 已查 \(done)/\(total) 项 · 正在核对 \(active) 项", itemProgress: Self.itemProgress(done, total), preparation: 2))
                 }
             }
             let verifiedHistory: [String: Set<String>]
@@ -602,8 +616,7 @@ private struct AppleAlbumSession {
     }
 
     private static func itemProgress(_ checked: Int, _ total: Int) -> Float? {
-        guard total > 0, (0...total).contains(checked) else { return nil }
-        return Float(checked) / Float(total)
+        AppleAlbumTransferMetrics.manifestFraction(checked: checked, total: total)
     }
 
     private static func payloadLabel(_ done: Int64, total: Int64, rate: Double, inventory: Int64?, direction: Direction) -> TransferStatus {
@@ -706,6 +719,19 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     private var reportsTransfer = false
     private var status: UILabel { reportsTransfer ? transferStatus : connectionStatus }
     private let syncProgress = UIProgressView(progressViewStyle: .default)
+    private lazy var overallRow = Self.meterRow(syncProgress)
+
+    private static func meterRow(_ bar: UIProgressView) -> UIStackView {
+        let row = UIStackView(arrangedSubviews: [bar])
+        row.isLayoutMarginsRelativeArrangement = true
+        row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
+        let height = bar.heightAnchor.constraint(equalToConstant: 6)
+        height.priority = .defaultHigh
+        height.isActive = true
+        bar.layer.cornerRadius = 3
+        bar.clipsToBounds = true
+        return row
+    }
     private let outgoingProgress = UIProgressView(progressViewStyle: .default)
     private let incomingProgress = UIProgressView(progressViewStyle: .default)
     private let preparation = UILabel()
@@ -814,18 +840,17 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             guard let self else { return }
             CrashReports209.shared.presentAlbumSync(from: self)
         }, for: .touchUpInside)
-        Self.styleCard(statusCard, views: [progressTitle, preparation, transferStatus, syncProgress, metricsStack, diagnostics])
+        Self.styleCard(statusCard, views: [progressTitle, preparation, transferStatus, overallRow, metricsStack, diagnostics])
         statusCard.accessibilityIdentifier = "album-sync-transfer-card"
-        for bar in [syncProgress, outgoingProgress, incomingProgress] {
-            bar.heightAnchor.constraint(equalToConstant: 6).isActive = true
-            bar.layer.cornerRadius = 3
-            bar.clipsToBounds = true
-        }
+        statusCard.setCustomSpacing(12, after: transferStatus)
+        statusCard.setCustomSpacing(18, after: overallRow)
+        syncProgress.accessibilityIdentifier = "album-sync-overall"
+        outgoingProgress.accessibilityIdentifier = "album-sync-outgoing"
+        incomingProgress.accessibilityIdentifier = "album-sync-incoming"
         syncProgress.accessibilityLabel = "本次同步总进度"
         outgoingProgress.accessibilityLabel = "发送进度"
         incomingProgress.accessibilityLabel = "接收进度"
-        syncProgress.isHidden = true
-        syncProgress.accessibilityLabel = "本批次影像传输进度"
+        overallRow.isHidden = true
         nearbyDevices.axis = .vertical
         nearbyDevices.spacing = 8
         let networkHint = Self.label("在 Android 打开「同步设备」。如果热点上没有自动发现，请手动填写 Android 页面显示的局域网 IP。", style: .footnote)
@@ -954,7 +979,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     private func configureMetrics() {
         byteFormatter.countStyle = .file
         metricsStack.axis = .vertical
-        metricsStack.spacing = 8
+        metricsStack.spacing = 10
         metricsStack.isHidden = true
         for (label, bar, heading) in [(outgoingSummary, outgoingProgress, "本机发送给对方"), (incomingSummary, incomingProgress, "本机从对方接收")] {
             label.text = heading + "：待核对"
@@ -962,7 +987,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
             metricsStack.addArrangedSubview(label)
-            metricsStack.addArrangedSubview(bar)
+            let row = Self.meterRow(bar)
+            metricsStack.addArrangedSubview(row)
+            metricsStack.setCustomSpacing(16, after: row)
         }
         let captions = [
             Strings.text("已传输 / 本次待传", "Transferred / approved total", "転送済み / 承認済みの合計", "已傳輸 / 本次待傳"),
@@ -1005,7 +1032,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     }
 
     private func clearTransferMetrics() {
-        syncProgress.isHidden = true
+        overallRow.isHidden = true
         syncProgress.progress = 0
         outgoingProgress.progress = 0
         incomingProgress.progress = 0
@@ -1018,8 +1045,9 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
     }
 
     private func showTransfer(_ update: AppleAlbumSession.TransferStatus) {
+        if update.restarting { clearTransferMetrics() }
         if transferStatus.text != update.message { transferStatus.text = update.message }
-        if let step = update.preparation {
+        if let step = update.preparation, approvedSend + approvedReceive == 0 {
             preparation.isHidden = false
             preparation.text = [Strings.text("核验本机原件", "Verify local originals", "この端末の原本を検証", "核驗本機原件"), Strings.text("对方核对本机发送清单", "Peer checks outgoing items", "相手側で送信項目を照合", "對方核對本機傳送清單"), Strings.text("本机核对对方接收清单", "Check incoming items", "受信項目を照合", "本機核對接收清單"), Strings.text("双向测速", "Test both transfer directions", "双方向の速度を測定", "雙向測速"), Strings.text("等待双方确认", "Wait for both confirmations", "双方の確認を待つ", "等待雙方確認")].enumerated().map {
                 ($0.offset < step ? "✓  " : $0.offset == step ? "●  " : "○  ") + $0.element
@@ -1032,7 +1060,12 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             outgoingSummary.text = "本机发送给对方：0 / \(byteFormatter.string(fromByteCount: send))"
             incomingSummary.text = "本机从对方接收：0 / \(byteFormatter.string(fromByteCount: receive))"
             outgoingProgress.progress = 0; incomingProgress.progress = 0
-            showMetricValues(["—", "—", "—", "—"])
+            // Discard the completed verification fraction before the first payload callback.
+            syncProgress.progress = 0
+            overallRow.isHidden = send + receive == 0
+            if send + receive > 0 {
+                showMetricValues(["0 / " + byteFormatter.string(fromByteCount: send + receive), "—", "—", "—"])
+            }
         }
         if #available(iOS 16.2, *), approvedSend + approvedReceive == 0, update.metrics == nil {
             let phases = ["核验本机", "核对发送", "核对接收", Strings.text("双向测速", "Test both transfer directions", "双方向の速度を測定", "雙向測速"), "等待确认"]
@@ -1049,7 +1082,7 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             } else {
                 metricsStack.isHidden = true
             }
-            syncProgress.isHidden = update.itemProgress == nil
+            overallRow.isHidden = update.itemProgress == nil
             syncProgress.setProgress(update.itemProgress ?? 0, animated: false)
             return
         }
@@ -1066,15 +1099,18 @@ final class AppleAlbumSyncController: UIViewController, NetServiceBrowserDelegat
             let receiving = direction == .receiving
             let summary = receiving ? incomingSummary : outgoingSummary
             let title = receiving ? "本机从对方接收" : "本机发送给对方"
-            let remaining = metrics.done == metrics.total ? "本方向已传输" : "预计剩余 \(time)"
-            summary.text = "\(title)：\(bytes(metrics.done)) / \(bytes(metrics.total)) · \(remaining)"
-            if receiving { receivedBytes = metrics.done; incomingProgress.progress = metrics.fraction }
-            else { sentBytes = metrics.done; outgoingProgress.progress = metrics.fraction }
+            let approved = receiving ? approvedReceive : approvedSend
+            let (current, total) = metrics.cumulative(previous: receiving ? receivedBytes : sentBytes, approved: approved)
+            let directionFraction = total > 0 ? Float(current) / Float(total) : 0
+            let remaining = current == total ? "本方向已传输" : "预计剩余 \(time)"
+            summary.text = "\(title)：\(bytes(current)) / \(bytes(total)) · \(remaining)"
+            if receiving { receivedBytes = current; incomingProgress.progress = directionFraction }
+            else { sentBytes = current; outgoingProgress.progress = directionFraction }
         }
-        let overall = max(metrics.total, approvedSend + approvedReceive)
+        let overall = approvedSend + approvedReceive > 0 ? approvedSend + approvedReceive : metrics.total
         let done = min(overall, sentBytes + receivedBytes)
         showMetricValues(["\(bytes(done)) / \(bytes(overall))", metrics.inventory.map(bytes) ?? "—", rate, time])
-        syncProgress.isHidden = false
+        overallRow.isHidden = false
         let fraction = overall > 0 ? Double(done) / Double(overall) : 0
         backgroundLease?.progress(Float(0.05 + 0.95 * fraction))
         syncProgress.setProgress(Float(fraction), animated: false)
